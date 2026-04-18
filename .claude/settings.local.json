@@ -36,7 +36,9 @@
       "Bash(python scripts/search.py:*)",
       "Bash(git diff:*)",
       "Bash(python3:*)",
-      "Bash(do echo \"=== $endpoint ===\")"
+      "Bash(do echo \"=== $endpoint ===\")",
+      "Bash(claude auth:*)",
+      "Bash(where claude:*)"
     ]
   }
 }

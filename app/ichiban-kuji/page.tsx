@@ -129,15 +129,12 @@ export default function IchibanKujiPage() {
 
   const calcCurrentProfit = (kuji: IchibanKuji) => {
     const prizes = kuji.ichiban_kuji_prizes || []
-    const drawsSold = kuji.total_draws - prizes.reduce((sum, p) => sum + (p.remaining ?? 0), 0)
-    const revenue = drawsSold * (kuji.price || 0)
-    // 已消耗成本 = 總成本 - 剩餘賞品成本
-    const remainingCost = prizes.reduce((sum, p) => {
-      const cost = p.products?.cost ?? 0
-      return sum + (p.remaining ?? 0) * cost
-    }, 0)
-    const costConsumed = (kuji.total_cost || 0) - remainingCost
-    return { profit: revenue - costConsumed, drawsSold }
+    const totalFromPrizes = prizes.reduce((sum, p) => sum + (p.quantity ?? 0), 0)
+    const totalRemaining = prizes.reduce((sum, p) => sum + (p.remaining ?? 0), 0)
+    const drawsSold = totalFromPrizes - totalRemaining
+    // 用建立時計算好的 avg_cost 保持一致，避免與現在的商品成本混用
+    const profit = drawsSold * ((kuji.price || 0) - kuji.avg_cost)
+    return { profit, drawsSold, totalFromPrizes }
   }
 
   const handleDelete = async (id: string, name: string) => {
@@ -428,13 +425,13 @@ export default function IchibanKujiPage() {
                           {formatCurrency(kuji.price || 0)}
                         </td>
                         {userRole === 'admin' && (() => {
-                          const { profit, drawsSold } = calcCurrentProfit(kuji)
+                          const { profit, drawsSold, totalFromPrizes } = calcCurrentProfit(kuji)
                           return (
                             <td className="px-6 py-4 text-right text-sm font-bold">
                               <span className={getProfitColor(profit)}>
                                 {formatCurrency(profit)}
                               </span>
-                              <div className="text-xs text-gray-400 font-normal">{drawsSold}/{kuji.total_draws} 抽</div>
+                              <div className="text-xs text-gray-400 font-normal">{drawsSold}/{totalFromPrizes} 抽</div>
                             </td>
                           )
                         })()}
