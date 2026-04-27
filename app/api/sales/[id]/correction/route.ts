@@ -441,39 +441,85 @@ export async function POST(
         }
 
         // 8. 調整帳戶餘額（如果已付款且有退款）
-        if (sale.is_paid && adjustmentAmount > 0 && sale.account_id) {
-            // 獲取帳戶
-            const { data: account } = await (supabaseServer
-                .from('accounts') as any)
-                .select('balance')
-                .eq('id', sale.account_id)
-                .single()
+        // 查詢此銷售的所有帳戶交易記錄，支援多元付款按比例退款
+        if (sale.is_paid && adjustmentAmount > 0) {
+            const { data: saleTransactions } = await (supabaseServer
+                .from('account_transactions') as any)
+                .select('account_id, amount')
+                .eq('ref_type', 'sale')
+                .eq('ref_id', id.toString())
 
-            if (account) {
-                const newBalance = account.balance - adjustmentAmount
+            if (saleTransactions && saleTransactions.length > 0) {
+                const totalPaid = saleTransactions.reduce((sum: number, tx: any) => sum + Number(tx.amount), 0)
+                let remaining = adjustmentAmount
 
-                // 更新帳戶餘額
-                await (supabaseServer
+                for (let i = 0; i < saleTransactions.length; i++) {
+                    const tx = saleTransactions[i]
+                    // 最後一筆取餘額，避免浮點累積誤差
+                    const txRefund = i === saleTransactions.length - 1
+                        ? remaining
+                        : Math.round(adjustmentAmount * (Number(tx.amount) / totalPaid) * 100) / 100
+
+                    if (txRefund <= 0) continue
+                    remaining -= txRefund
+
+                    const { data: account } = await (supabaseServer
+                        .from('accounts') as any)
+                        .select('balance')
+                        .eq('id', tx.account_id)
+                        .single()
+
+                    if (account) {
+                        const newBalance = account.balance - txRefund
+
+                        await (supabaseServer
+                            .from('accounts') as any)
+                            .update({ balance: newBalance, updated_at: getTaiwanTime() })
+                            .eq('id', tx.account_id)
+
+                        await (supabaseServer
+                            .from('account_transactions') as any)
+                            .insert({
+                                account_id: tx.account_id,
+                                transaction_type: 'sale_correction',
+                                amount: -txRefund,
+                                balance_before: account.balance,
+                                balance_after: newBalance,
+                                ref_type: 'sale_correction',
+                                ref_id: id,
+                                note: `銷貨更正退款 - ${sale.sale_no}`,
+                            })
+                    }
+                }
+            } else if (sale.account_id) {
+                // fallback：找不到帳戶交易記錄時才用 sale.account_id
+                const { data: account } = await (supabaseServer
                     .from('accounts') as any)
-                    .update({
-                        balance: newBalance,
-                        updated_at: getTaiwanTime(),
-                    })
+                    .select('balance')
                     .eq('id', sale.account_id)
+                    .single()
 
-                // 記錄帳戶交易
-                await (supabaseServer
-                    .from('account_transactions') as any)
-                    .insert({
-                        account_id: sale.account_id,
-                        transaction_type: 'sale_correction',
-                        amount: -adjustmentAmount,
-                        balance_before: account.balance,
-                        balance_after: newBalance,
-                        ref_type: 'sale_correction',
-                        ref_id: id,
-                        note: `銷貨更正退款 - ${sale.sale_no}`,
-                    })
+                if (account) {
+                    const newBalance = account.balance - adjustmentAmount
+
+                    await (supabaseServer
+                        .from('accounts') as any)
+                        .update({ balance: newBalance, updated_at: getTaiwanTime() })
+                        .eq('id', sale.account_id)
+
+                    await (supabaseServer
+                        .from('account_transactions') as any)
+                        .insert({
+                            account_id: sale.account_id,
+                            transaction_type: 'sale_correction',
+                            amount: -adjustmentAmount,
+                            balance_before: account.balance,
+                            balance_after: newBalance,
+                            ref_type: 'sale_correction',
+                            ref_id: id,
+                            note: `銷貨更正退款 - ${sale.sale_no}`,
+                        })
+                }
             }
         }
 
