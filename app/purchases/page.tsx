@@ -108,7 +108,7 @@ export default function PurchasesPage() {
   const [itemsPerPage, setItemsPerPage] = useState(20)
 
   // Auth
-  const { data: authData } = useSWR<{ role: 'admin' | 'staff' }>(SWR_KEYS.AUTH_ME)
+  const { data: authData, isLoading: authLoading } = useSWR<{ role: 'admin' | 'staff' }>(SWR_KEYS.AUTH_ME)
   const userRole = authData?.role ?? null
   const isAdmin = userRole === 'admin'
 
@@ -417,11 +417,13 @@ export default function PurchasesPage() {
         <div className="mb-6 flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">進貨單</h1>
-            {!isAdmin && (
+            {!authLoading && !isAdmin && (
               <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">員工模式：僅顯示數量資訊</p>
             )}
           </div>
-          {isAdmin ? (
+          {authLoading ? (
+            <div className="h-9 w-24 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+          ) : isAdmin ? (
             <Link
               href="/purchases/new"
               className="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700"
