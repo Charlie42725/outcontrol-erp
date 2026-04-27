@@ -107,6 +107,7 @@ export async function updateAccountBalance(
 
   try {
     // 🔒 冪等性檢查：防止同一筆交易重複記帳
+    // 必須同時比對 account_id，避免多元付款時不同帳戶的第二筆被誤判為重複
     const { data: existingLog, error: logCheckError } = await (supabase
       .from('account_transactions') as any)
       .select('id')
@@ -115,6 +116,7 @@ export async function updateAccountBalance(
         : transactionType)
       .eq('ref_id', referenceId)
       .eq('transaction_type', transactionType)
+      .eq('account_id', accountId)
       .limit(1)
       .maybeSingle()
 
