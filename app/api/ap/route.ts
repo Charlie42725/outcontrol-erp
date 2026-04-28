@@ -132,18 +132,25 @@ export async function GET(request: NextRequest) {
       .in('vendor_code', vendorCodes)
 
     // Fetch purchase item details for accounts with purchase_item_id
-    const itemIds = (accounts as any[]).filter(a => a.purchase_item_id).map(a => a.purchase_item_id)
+    const itemIds = [...new Set((accounts as any[]).filter(a => a.purchase_item_id).map(a => a.purchase_item_id))]
     let itemsMap = new Map()
 
     if (itemIds.length > 0) {
-      const { data: items } = await supabaseServer
-        .from('purchase_items')
-        .select('id, quantity, cost, subtotal, product_id, purchase_id, products:product_id(name, item_code, unit)')
-        .in('id', itemIds)
-
-      itemsMap = new Map(
-        (items as any[])?.map(item => [item.id, item]) || []
-      )
+      const allItems: any[] = []
+      const BATCH = 100
+      for (let i = 0; i < itemIds.length; i += BATCH) {
+        const batch = itemIds.slice(i, i + BATCH)
+        const { data: items, error: itemsError } = await supabaseServer
+          .from('purchase_items')
+          .select('id, quantity, cost, subtotal, product_id, purchase_id, products(name, item_code, unit)')
+          .in('id', batch)
+        if (itemsError) {
+          console.error('AP: failed to fetch purchase_items batch:', itemsError.message)
+          continue
+        }
+        if (items) allItems.push(...items)
+      }
+      itemsMap = new Map(allItems.map(item => [item.id, item]))
     }
 
     // Fetch purchase details to get purchase_no
