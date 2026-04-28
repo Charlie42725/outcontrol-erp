@@ -66,125 +66,106 @@ type EnrichedTransaction = TransactionRecord & {
 async function enrichTransactions(transactions: TransactionRecord[]): Promise<EnrichedTransaction[]> {
     if (!transactions || transactions.length === 0) return []
 
-    // Collect ref_ids by type
-    const saleRefIds: string[] = []
-    const purchaseRefIds: string[] = []
-    const settlementRefIds: string[] = []
-
-    for (const tx of transactions) {
-        if (tx.ref_type === 'sale' || tx.transaction_type === 'sale') {
-            if (tx.ref_id) saleRefIds.push(tx.ref_id)
-        } else if (tx.ref_type === 'purchase_payment' || tx.transaction_type === 'purchase_payment') {
-            if (tx.ref_id) purchaseRefIds.push(tx.ref_id)
-        } else if (tx.ref_type === 'settlement' || tx.transaction_type === 'settlement') {
-            if (tx.ref_id) settlementRefIds.push(tx.ref_id)
-        }
-    }
-
-    // Types for enrichment data
     type SaleRecord = { id: string; sale_no: string; customer_code: string | null; payment_method: string; customers: { customer_name: string } | null }
     type PurchaseRecord = { id: string; purchase_no: string; vendor_code: string; vendors: { vendor_name: string } | null }
-    type SettlementRecord = { id: string; settlement_no: string; vendor_code: string; vendors: { vendor_name: string } | null }
+    type SettlementRecord = { id: string; partner_code: string; partner_type: string }
 
-    // Fetch sales with customer info
+    // Collect ref_ids by category
+    // IMPORTANT: account-service stores ref_type='settlement' for customer_payment/purchase_payment
+    // so we must use transaction_type (not ref_type) to determine enrichment strategy
+    const saleRefIds: string[] = []
+    const partnerAccountRefIds: string[] = [] // for customer_payment / purchase_payment
+    const saleNos: string[] = []
+    const purchaseNos: string[] = []
+
+    for (const tx of transactions) {
+        if (tx.transaction_type === 'sale') {
+            if (tx.ref_id) saleRefIds.push(tx.ref_id)
+        } else if (tx.transaction_type === 'customer_payment' || tx.transaction_type === 'purchase_payment') {
+            if (tx.ref_id) partnerAccountRefIds.push(tx.ref_id)
+            }
+        if (tx.ref_no?.startsWith('S')) saleNos.push(tx.ref_no)
+        if (tx.ref_no?.startsWith('P')) purchaseNos.push(tx.ref_no)
+    }
+
+    // Fetch sales by ref_id
     const salesMap: Record<string, SaleRecord> = {}
     if (saleRefIds.length > 0) {
         const { data: sales } = await supabaseServer
             .from('sales')
-            .select(`
-                id,
-                sale_no,
-                customer_code,
-                payment_method,
-                customers (
-                    customer_name
-                )
-            `)
+            .select('id, sale_no, customer_code, payment_method, customers(customer_name)')
             .in('id', saleRefIds)
-
-        if (sales) {
-            for (const sale of sales as unknown as SaleRecord[]) {
-                salesMap[sale.id] = sale
-            }
+        for (const s of (sales as unknown as SaleRecord[]) || []) {
+            salesMap[s.id] = s
+            salesMap[s.sale_no] = s
         }
     }
 
-    // Also try to match by sale_no (ref_no)
-    const saleNos = transactions
-        .filter(tx => tx.ref_no && tx.ref_no.startsWith('S'))
-        .map(tx => tx.ref_no)
-
-    if (saleNos.length > 0) {
-        const { data: salesByNo } = await supabaseServer
+    // Fetch sales by sale_no (ref_no starting with S)
+    const remainingSaleNos = saleNos.filter(n => !Object.values(salesMap).find(s => s.sale_no === n))
+    if (remainingSaleNos.length > 0) {
+        const { data: sales } = await supabaseServer
             .from('sales')
-            .select(`
-                id,
-                sale_no,
-                customer_code,
-                payment_method,
-                customers (
-                    customer_name
-                )
-            `)
-            .in('sale_no', saleNos as string[])
-
-        if (salesByNo) {
-            for (const sale of salesByNo as unknown as SaleRecord[]) {
-                if (!salesMap[sale.id]) {
-                    salesMap[sale.id] = sale
-                }
-                // Also map by sale_no for easier lookup
-                salesMap[sale.sale_no] = sale
-            }
+            .select('id, sale_no, customer_code, payment_method, customers(customer_name)')
+            .in('sale_no', remainingSaleNos)
+        for (const s of (sales as unknown as SaleRecord[]) || []) {
+            salesMap[s.id] = s
+            salesMap[s.sale_no] = s
         }
     }
 
-    // Fetch purchases with vendor info
+    // Fetch purchases by purchase_no (ref_no starting with P)
     const purchasesMap: Record<string, PurchaseRecord> = {}
-    const purchaseNos = transactions
-        .filter(tx => tx.ref_no && tx.ref_no.startsWith('P'))
-        .map(tx => tx.ref_no)
-
     if (purchaseNos.length > 0) {
         const { data: purchases } = await supabaseServer
             .from('purchases')
-            .select(`
-                id,
-                purchase_no,
-                vendor_code,
-                vendors (
-                    vendor_name
-                )
-            `)
-            .in('purchase_no', purchaseNos as string[])
-
-        if (purchases) {
-            for (const purchase of purchases as unknown as PurchaseRecord[]) {
-                purchasesMap[purchase.id] = purchase
-                purchasesMap[purchase.purchase_no] = purchase
-            }
+            .select('id, purchase_no, vendor_code, vendors(vendor_name)')
+            .in('purchase_no', purchaseNos)
+        for (const p of (purchases as unknown as PurchaseRecord[]) || []) {
+            purchasesMap[p.id] = p
+            purchasesMap[p.purchase_no] = p
         }
     }
 
-    // Fetch settlements if any
-    const settlementsMap: Record<string, SettlementRecord> = {}
-    if (settlementRefIds.length > 0) {
+    // Fetch settlements for customer_payment / purchase_payment
+    // ref_id on those transactions = settlements.id (has partner_code + partner_type)
+    const settlementMap: Record<string, SettlementRecord> = {}
+    const uniqueSettlementIds = [...new Set(partnerAccountRefIds)]
+    if (uniqueSettlementIds.length > 0) {
         const { data: settlements } = await supabaseServer
             .from('settlements')
-            .select(`
-                id,
-                settlement_no,
-                vendor_code,
-                vendors (
-                    vendor_name
-                )
-            `)
-            .in('id', settlementRefIds)
+            .select('id, partner_code, partner_type')
+            .in('id', uniqueSettlementIds)
 
-        if (settlements) {
-            for (const settlement of settlements as unknown as SettlementRecord[]) {
-                settlementsMap[settlement.id] = settlement
-            }
+        for (const s of (settlements as unknown as SettlementRecord[]) || []) {
+            settlementMap[s.id] = s
+        }
+
+        const customerCodes = [...new Set((settlements as unknown as SettlementRecord[] || []).filter(s => s.partner_type === 'customer').map(s => s.partner_code))]
+        const vendorCodes = [...new Set((settlements as unknown as SettlementRecord[] || []).filter(s => s.partner_type === 'vendor').map(s => s.partner_code))]
+
+        const customerNameMap: Record<string, string> = {}
+        if (customerCodes.length > 0) {
+            const { data: custs } = await supabaseServer
+                .from('customers')
+                .select('customer_code, customer_name')
+                .in('customer_code', customerCodes)
+            for (const c of (custs as any[]) || []) customerNameMap[c.customer_code] = c.customer_name
+        }
+
+        const vendorNameMap: Record<string, string> = {}
+        if (vendorCodes.length > 0) {
+            const { data: vends } = await supabaseServer
+                .from('vendors')
+                .select('vendor_code, vendor_name')
+                .in('vendor_code', vendorCodes)
+            for (const v of (vends as any[]) || []) vendorNameMap[v.vendor_code] = v.vendor_name
+        }
+
+        for (const s of Object.values(settlementMap) as any[]) {
+            s.resolved_name = s.partner_type === 'customer'
+                ? (customerNameMap[s.partner_code] || s.partner_code)
+                : (vendorNameMap[s.partner_code] || s.partner_code)
         }
     }
 
@@ -192,26 +173,35 @@ async function enrichTransactions(transactions: TransactionRecord[]): Promise<En
     return transactions.map(tx => {
         const enriched: EnrichedTransaction = { ...tx }
 
-        // Try to match sale
+        // Sale (by ref_id or sale_no)
         const sale = salesMap[tx.ref_id] || (tx.ref_no ? salesMap[tx.ref_no] : undefined)
         if (sale) {
             enriched.customer_name = sale.customers?.customer_name || sale.customer_code || null
             enriched.customer_code = sale.customer_code
             enriched.original_payment_method = sale.payment_method
+            return enriched
         }
 
-        // Try to match purchase
+        // Purchase (by ref_no starting with P)
         const purchase = purchasesMap[tx.ref_id] || (tx.ref_no ? purchasesMap[tx.ref_no] : undefined)
         if (purchase) {
             enriched.vendor_name = purchase.vendors?.vendor_name || purchase.vendor_code || null
             enriched.vendor_code = purchase.vendor_code
+            return enriched
         }
 
-        // Try to match settlement
-        const settlement = settlementsMap[tx.ref_id]
-        if (settlement) {
-            enriched.vendor_name = settlement.vendors?.vendor_name || settlement.vendor_code || null
-            enriched.vendor_code = settlement.vendor_code
+        // customer_payment / purchase_payment — ref_id is settlements.id
+        if (tx.transaction_type === 'customer_payment' || tx.transaction_type === 'purchase_payment') {
+            const s = settlementMap[tx.ref_id] as any
+            if (s) {
+                if (s.partner_type === 'customer') {
+                    enriched.customer_name = s.resolved_name || s.partner_code
+                    enriched.customer_code = s.partner_code
+                } else {
+                    enriched.vendor_name = s.resolved_name || s.partner_code
+                    enriched.vendor_code = s.partner_code
+                }
+            }
         }
 
         return enriched
