@@ -136,21 +136,24 @@ export async function GET(request: NextRequest) {
     let itemsMap = new Map()
 
     if (itemIds.length > 0) {
-      const allItems: any[] = []
       const BATCH = 100
+      const batches = []
       for (let i = 0; i < itemIds.length; i += BATCH) {
-        const batch = itemIds.slice(i, i + BATCH)
-        const { data: items, error: itemsError } = await supabaseServer
-          .from('purchase_items')
-          .select('id, quantity, cost, subtotal, product_id, purchase_id, products(name, item_code, unit)')
-          .in('id', batch)
-        if (itemsError) {
-          console.error('AP: failed to fetch purchase_items batch:', itemsError.message)
-          continue
-        }
-        if (items) allItems.push(...items)
+        batches.push(itemIds.slice(i, i + BATCH))
       }
-      itemsMap = new Map(allItems.map(item => [item.id, item]))
+      const results = await Promise.all(
+        batches.map(batch =>
+          supabaseServer
+            .from('purchase_items')
+            .select('id, quantity, cost, subtotal, product_id, purchase_id, products(name, item_code, unit)')
+            .in('id', batch)
+        )
+      )
+      const allItems = results.flatMap(({ data, error }) => {
+        if (error) console.error('AP: purchase_items batch error:', error.message)
+        return data || []
+      })
+      itemsMap = new Map(allItems.map((item: any) => [item.id, item]))
     }
 
     // Fetch purchase details to get purchase_no
