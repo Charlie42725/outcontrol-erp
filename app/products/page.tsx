@@ -30,6 +30,8 @@ export default function ProductsPage() {
   // 獲取用戶角色
   const { data: authData } = useSWR<{ role: 'admin' | 'staff' }>(SWR_KEYS.AUTH_ME)
   const userRole = authData?.role ?? null
+  // auth 未載入前先顯示 admin 欄位，避免欄位延遲出現造成表格跳動
+  const showCost = userRole !== 'staff'
 
   // 產品列表
   const productsParams = new URLSearchParams()
@@ -255,7 +257,7 @@ export default function ProductsPage() {
                         <SortIcon field="price" />
                       </div>
                     </th>
-                    {userRole === 'admin' && (
+                    {showCost && (
                       <th
                         className="px-6 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700 select-none"
                         onClick={() => handleSort('avg_cost')}
@@ -306,7 +308,7 @@ export default function ProductsPage() {
                       <td className="px-6 py-4 text-right text-sm text-gray-900 dark:text-gray-100">
                         {formatCurrency(product.price)}
                       </td>
-                      {userRole === 'admin' && (
+                      {showCost && (
                         <td className="px-6 py-4 text-right text-sm text-gray-900 dark:text-gray-100">
                           {formatCurrency(product.avg_cost)}
                         </td>

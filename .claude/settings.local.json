@@ -38,7 +38,9 @@
       "Bash(python3:*)",
       "Bash(do echo \"=== $endpoint ===\")",
       "Bash(claude auth:*)",
-      "Bash(where claude:*)"
+      "Bash(where claude:*)",
+      "Read(//c/Users/linei/Desktop/coding/toyflow-erp/ERP公版/app/api/ap/**)",
+      "Read(//c/Users/linei/Desktop/coding/toyflow-erp/ERP公版/app/api/accounts/**)"
     ]
   }
 }

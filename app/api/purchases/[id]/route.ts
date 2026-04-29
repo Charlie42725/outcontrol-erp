@@ -246,8 +246,40 @@ export async function DELETE(
 
             console.log(`[Delete Purchase ${id}] Restored product ${item.product_id}: stock reduced by ${receivedQty}, avg_cost: ${oldAvgCost.toFixed(2)} -> ${newAvgCost.toFixed(2)}`)
           }
-        } else {
-          console.log(`[Delete Purchase ${id}] Item ${item.id} has not been received, no inventory to restore`)
+        } else if (purchase.status === 'approved' && item.cost > 0) {
+          // 已審核但未收貨：審核時已更新 avg_cost，刪除時需反向還原
+          const { data: product } = await (supabaseServer
+            .from('products') as any)
+            .select('stock, avg_cost')
+            .eq('id', item.product_id)
+            .single()
+
+          if (product && product.stock > 0) {
+            const N = item.quantity
+            const C = item.cost
+            const currentAvg = product.avg_cost
+            const S = product.stock  // 未收貨所以 stock 未變
+            // 反推審核前的 avg_cost：old = (currentAvg * (S + N) - N * C) / S
+            let restoredAvg = (currentAvg * (S + N) - N * C) / S
+            if (restoredAvg < 0) restoredAvg = 0
+
+            await (supabaseServer
+              .from('products') as any)
+              .update({ avg_cost: restoredAvg })
+              .eq('id', item.product_id)
+
+            console.log(`[Delete Purchase ${id}] Reversed avg_cost for product ${item.product_id}: ${currentAvg.toFixed(2)} -> ${restoredAvg.toFixed(2)}`)
+          } else if (product && product.stock === 0) {
+            // 庫存為 0，avg_cost 直接清零
+            await (supabaseServer
+              .from('products') as any)
+              .update({ avg_cost: 0 })
+              .eq('id', item.product_id)
+
+            console.log(`[Delete Purchase ${id}] Reset avg_cost to 0 for product ${item.product_id} (stock=0)`)
+          } else {
+            console.log(`[Delete Purchase ${id}] Item ${item.id} has not been received, no inventory to restore`)
+          }
         }
       }
     }

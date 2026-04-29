@@ -136,28 +136,64 @@ export async function POST(
 
     // 5. 批准時立刻更新商品參考成本（cost & avg_cost）
     // 庫存不在此更新，只在收貨時更新
-    // 用 Map 確保同一商品以最後一筆 cost 為準
-    const productCostMap = new Map<string, number>()
+    // 同一張進貨單同一商品多筆：累加數量、以最後一筆 cost 為準
+    type ProductCostEntry = { cost: number; quantity: number }
+    const productCostMap = new Map<string, ProductCostEntry>()
     items.forEach(item => {
-      if (item.cost > 0) productCostMap.set(item.product_id, item.cost)
+      if (item.cost > 0) {
+        const existing = productCostMap.get(item.product_id)
+        productCostMap.set(item.product_id, {
+          cost: item.cost,
+          quantity: (existing?.quantity || 0) + item.quantity,
+        })
+      }
     })
 
-    await Promise.all(
-      Array.from(productCostMap.entries()).map(([productId, cost]) =>
-        (supabaseServer.from('products') as any)
-          .update({ cost, avg_cost: cost })
-          .eq('id', productId)
-      )
+    // 取得各商品目前庫存與 avg_cost，計算加權平均
+    const productIds = Array.from(productCostMap.keys())
+    const { data: currentProducts } = await (supabaseServer.from('products') as any)
+      .select('id, stock, avg_cost')
+      .in('id', productIds)
+
+    const currentProductMap = new Map<string, { stock: number; avg_cost: number }>(
+      (currentProducts || []).map((p: any) => [p.id, { stock: p.stock ?? 0, avg_cost: p.avg_cost ?? 0 }])
     )
 
-    console.log(`[Approve] Purchase ${purchaseNo} approved. Updated cost for ${productCostMap.size} products.`)
+    const costUpdateResults = await Promise.all(
+      Array.from(productCostMap.entries()).map(async ([productId, { cost, quantity }]) => {
+        const current = currentProductMap.get(productId) || { stock: 0, avg_cost: 0 }
+        const currentStock = current.stock
+        const currentAvgCost = current.avg_cost
 
-    // 6. Update purchase to confirmed
+        // 加權平均：(現有庫存 * 現有均成本 + 進貨數量 * 進貨成本) / (現有庫存 + 進貨數量)
+        const newAvgCost = currentStock <= 0
+          ? cost
+          : Math.round((currentStock * currentAvgCost + quantity * cost) / (currentStock + quantity))
+
+        const { data, error } = await (supabaseServer.from('products') as any)
+          .update({ cost, avg_cost: newAvgCost })
+          .eq('id', productId)
+          .select('id, cost, avg_cost')
+          .single()
+        if (error) console.error(`[Approve] Failed to update product ${productId} cost/avg_cost:`, error.message, error.code)
+        else console.log(`[Approve] Updated product ${productId}: cost=${data?.cost}, avg_cost=${data?.avg_cost} (stock=${currentStock}, prev_avg=${currentAvgCost})`)
+        return { productId, cost, data, error }
+      })
+    )
+
+    const failedUpdates = costUpdateResults.filter(r => r.error)
+    if (failedUpdates.length > 0) {
+      console.error(`[Approve] ${failedUpdates.length} product cost update(s) failed`)
+    }
+
+    console.log(`[Approve] Purchase ${purchaseNo} approved. Updated cost for ${productCostMap.size - failedUpdates.length}/${productCostMap.size} products.`)
+
+    // 6. Update purchase to approved
     const { data: confirmedPurchase, error: confirmError } = await (supabaseServer
       .from('purchases') as any)
       .update({
         total,
-        status: 'confirmed',
+        status: 'approved',
       })
       .eq('id', id)
       .select()
