@@ -133,7 +133,7 @@ export default function APPageV2() {
 
       groups[key].accounts.push({
         ...account,
-        ref_no: account.purchases?.purchase_no || account.ref_id
+        ref_no: account.purchases?.purchase_no || (account.ref_type === 'ichiban_kuji' ? '一番賞' : account.ref_id)
       })
 
       if (account.status !== 'paid') {
@@ -450,9 +450,11 @@ export default function APPageV2() {
                                     />
                                     <div>
                                       <div className="font-medium text-gray-900 dark:text-gray-100">{account.ref_no}</div>
-                                      {account.purchase_item && (
+                                      {account.purchase_item ? (
                                         <div className="text-xs text-gray-500">{account.purchase_item.products.name}</div>
-                                      )}
+                                      ) : account.ichiban_kuji ? (
+                                        <div className="text-xs text-gray-500">{account.ichiban_kuji.name}（一番賞）</div>
+                                      ) : null}
                                     </div>
                                   </div>
                                   <span className={`inline-block rounded px-2 py-1 text-xs ${
@@ -535,6 +537,11 @@ export default function APPageV2() {
                                           <div className="font-medium">{account.purchase_item.products.name}</div>
                                           <div className="text-xs text-gray-500 dark:text-gray-400">{account.purchase_item.products.item_code}</div>
                                         </div>
+                                      ) : account.ichiban_kuji ? (
+                                        <div>
+                                          <div className="font-medium">{account.ichiban_kuji.name}</div>
+                                          <div className="text-xs text-gray-500 dark:text-gray-400">一番賞</div>
+                                        </div>
                                       ) : (
                                         <span className="text-gray-400">-</span>
                                       )}
@@ -542,6 +549,8 @@ export default function APPageV2() {
                                     <td className="py-2 text-right text-sm text-gray-900 dark:text-gray-100">
                                       {account.purchase_item ? (
                                         `${account.purchase_item.quantity} ${account.purchase_item.products.unit}`
+                                      ) : account.ichiban_kuji ? (
+                                        `1 套`
                                       ) : (
                                         <span className="text-gray-400">-</span>
                                       )}

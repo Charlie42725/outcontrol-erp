@@ -171,6 +171,19 @@ export async function GET(request: NextRequest) {
       )
     }
 
+    // Fetch ichiban_kuji details for ref_type = 'ichiban_kuji'
+    const ichibanIds = [...new Set((accounts as any[]).filter(a => a.ref_type === 'ichiban_kuji').map(a => a.ref_id))]
+    let ichibanMap = new Map()
+
+    if (ichibanIds.length > 0) {
+      const { data: kujis } = await supabaseServer
+        .from('ichiban_kuji')
+        .select('id, name, total_cost, vendor_code')
+        .in('id', ichibanIds)
+
+      ichibanMap = new Map((kujis as any[])?.map(k => [k.id, k]) || [])
+    }
+
     // Map vendor names and product info to accounts
     const vendorsMap = new Map(
       (vendors as any[])?.map(v => [v.vendor_code, v]) || []
@@ -180,7 +193,8 @@ export async function GET(request: NextRequest) {
       ...account,
       vendors: vendorsMap.get(account.partner_code) || null,
       purchase_item: account.purchase_item_id ? itemsMap.get(account.purchase_item_id) : null,
-      purchases: account.ref_type === 'purchase' ? purchasesMap.get(account.ref_id) : null
+      purchases: account.ref_type === 'purchase' ? purchasesMap.get(account.ref_id) : null,
+      ichiban_kuji: account.ref_type === 'ichiban_kuji' ? ichibanMap.get(account.ref_id) : null
     }))
 
     return NextResponse.json({

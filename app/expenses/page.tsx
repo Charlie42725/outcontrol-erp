@@ -241,25 +241,33 @@ export default function ExpensesPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full">
+              <table className="w-full table-fixed">
+                <colgroup>
+                  <col className="w-[120px]" />
+                  <col className="w-[110px]" />
+                  <col className="w-[130px]" />
+                  <col className="w-[110px]" />
+                  <col />
+                  <col className="w-[60px]" />
+                </colgroup>
                 <thead className="border-b bg-gray-50 dark:bg-gray-900">
                   <tr>
-                    <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
                       日期
                     </th>
-                    <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
                       類別
                     </th>
-                    <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
                       支出帳戶
                     </th>
-                    <th className="px-6 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <th className="px-4 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100">
                       金額
                     </th>
-                    <th className="px-6 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100">
                       備註
                     </th>
-                    <th className="px-6 py-3 text-center text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-900 dark:text-gray-100">
                       操作
                     </th>
                   </tr>
@@ -267,30 +275,32 @@ export default function ExpensesPage() {
                 <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                   {displayedExpenses.map((expense) => (
                     <tr key={expense.id} className="hover:bg-gray-50 dark:hover:bg-gray-700">
-                      <td className="px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
+                      <td className="px-4 py-4 text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap">
                         {formatDate(expense.date)}
                       </td>
-                      <td className="px-6 py-4 text-sm">
-                        <span className="inline-block rounded bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800">
+                      <td className="px-4 py-4 text-sm">
+                        <span className="inline-block rounded bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800 truncate max-w-full">
                           {expense.category}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-sm">
+                      <td className="px-4 py-4 text-sm">
                         {expense.account ? (
-                          <span className="inline-block rounded bg-green-100 px-2 py-1 text-xs font-medium text-green-800">
+                          <span className="inline-block rounded bg-green-100 px-2 py-1 text-xs font-medium text-green-800 truncate max-w-full">
                             {expense.account.account_name}
                           </span>
                         ) : (
                           <span className="text-gray-400">-</span>
                         )}
                       </td>
-                      <td className="px-6 py-4 text-right text-sm font-semibold text-red-600">
+                      <td className="px-4 py-4 text-right text-sm font-semibold text-red-600 whitespace-nowrap">
                         {formatCurrency(expense.amount)}
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
-                        {expense.note || '-'}
+                      <td className="px-4 py-4 text-sm text-gray-500 dark:text-gray-400">
+                        <div className="truncate" title={expense.note || ''}>
+                          {expense.note || '-'}
+                        </div>
                       </td>
-                      <td className="px-6 py-4 text-center text-sm">
+                      <td className="px-4 py-4 text-center text-sm">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" className="h-8 w-8 p-0">
