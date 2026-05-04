@@ -36,6 +36,10 @@ type APAccount = {
     id: string
     purchase_no: string
   } | null
+  ichiban_kuji?: {
+    id: string
+    name: string
+  } | null
 }
 
 type VendorGroup = {

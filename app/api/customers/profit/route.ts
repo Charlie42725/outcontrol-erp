@@ -51,6 +51,28 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: salesError.message }, { status: 500 })
     }
 
+    // 批次載入積分兌換成本（換現金 + 換購物金，POS換貨已在 sale_items 認列）
+    const buildRedemptionQuery = () => {
+      let q = (supabaseServer
+        .from('points_redemptions') as any)
+        .select('customer_code, value_amount, redemption_type, created_at')
+        .in('redemption_type', ['cash', 'store_credit'])
+      if (dateFrom) q = q.gte('created_at', dateFrom)
+      if (dateTo) q = q.lte('created_at', dateTo + 'T23:59:59')
+      return q
+    }
+
+    let redemptionFrom = 0
+    const redemptionData: any[] = []
+    while (true) {
+      const { data: batch, error: batchError } = await buildRedemptionQuery().range(redemptionFrom, redemptionFrom + BATCH - 1)
+      if (batchError) break
+      if (!batch || batch.length === 0) break
+      redemptionData.push(...batch)
+      if (batch.length < BATCH) break
+      redemptionFrom += BATCH
+    }
+
     // 按客户汇总
     const customerStats: Record<string, {
       total_sales: number
@@ -73,11 +95,21 @@ export async function GET(request: NextRequest) {
       customerStats[code].total_sales += grossSales
       customerStats[code].order_count += 1
 
-      // 计算成本（扣除已轉購物金的數量，加上購物金轉換金額作為成本）
+      // 銷售成本：sale_items.cost（含 POS 換貨的商品成本，積分底數應設為 0）
       for (const item of sale.sale_items || []) {
         const effectiveQty = (item.quantity || 0) - (item.store_credit_qty || 0)
         customerStats[code].total_cost += (item.cost || 0) * effectiveQty + (item.store_credit_amount || 0)
       }
+    }
+
+    // 加入積分兌換成本（換現金 + 換購物金）
+    for (const redemption of redemptionData) {
+      const code = redemption.customer_code
+      if (!code) continue
+      if (!customerStats[code]) {
+        customerStats[code] = { total_sales: 0, total_cost: 0, order_count: 0 }
+      }
+      customerStats[code].total_cost += Number(redemption.value_amount) || 0
     }
 
     // 转换为数组格式
