@@ -5,7 +5,7 @@ import useSWR from 'swr'
 import Link from 'next/link'
 import type { Customer } from '@/types'
 import { customersKey } from '@/lib/swr/keys'
-import { MoreHorizontal, Edit, Trash2, Wallet, TrendingUp, TrendingDown, History } from 'lucide-react'
+import { MoreHorizontal, Edit, Trash2, Wallet, TrendingUp, TrendingDown, History, Gift } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +13,41 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
+
+type AccountItem = {
+  id: string
+  account_name: string
+  account_type: string
+  balance: number
+}
+
+const REDEMPTION_TIERS = [
+  { points: 100, value: 35500 },
+  { points: 50,  value: 17500 },
+  { points: 30,  value: 10000 },
+]
+const STANDARD_RATE = 330
+
+function calcRedemptionPreview(points: number) {
+  if (points <= 0) return null
+  let remaining = points
+  let total = 0
+  const parts: string[] = []
+  for (const tier of REDEMPTION_TIERS) {
+    if (remaining >= tier.points) {
+      const count = Math.floor(remaining / tier.points)
+      total += count * tier.value
+      parts.push(`${count} × ${tier.points}點套餐 = $${(count * tier.value).toLocaleString()}`)
+      remaining -= count * tier.points
+    }
+  }
+  if (remaining > 0) {
+    const stdTotal = remaining * STANDARD_RATE
+    total += stdTotal
+    parts.push(`${remaining}點 × 標準 $${STANDARD_RATE} = $${stdTotal.toLocaleString()}`)
+  }
+  return { value: total, parts }
+}
 
 export default function CustomersPage() {
   const [keyword, setKeyword] = useState('')
@@ -283,6 +318,92 @@ export default function CustomersPage() {
     setBalanceLogs([])
   }
 
+  // 積分兌換相關狀態
+  const [redeemingCustomer, setRedeemingCustomer] = useState<Customer | null>(null)
+  const [redeemPoints, setRedeemPoints] = useState<string>('')
+  const [redeemType, setRedeemType] = useState<'cash' | 'store_credit'>('store_credit')
+  const [redeemAccountId, setRedeemAccountId] = useState<string>('')
+  const [redeemNote, setRedeemNote] = useState<string>('')
+  const [redeemError, setRedeemError] = useState<string>('')
+  const [accounts, setAccounts] = useState<AccountItem[]>([])
+
+  const fetchAccounts = async () => {
+    try {
+      const res = await fetch('/api/accounts?active_only=true')
+      const data = await res.json()
+      if (data.ok) setAccounts(data.data || [])
+    } catch { /* ignore */ }
+  }
+
+  const openRedeemModal = (customer: Customer) => {
+    setRedeemingCustomer(customer)
+    setRedeemPoints('')
+    setRedeemType('store_credit')
+    setRedeemAccountId('')
+    setRedeemNote('')
+    setRedeemError('')
+    fetchAccounts()
+  }
+
+  const closeRedeemModal = () => {
+    setRedeemingCustomer(null)
+    setRedeemPoints('')
+    setRedeemType('store_credit')
+    setRedeemAccountId('')
+    setRedeemNote('')
+    setRedeemError('')
+  }
+
+  const handleRedeem = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!redeemingCustomer) return
+
+    const pointsNum = parseInt(redeemPoints)
+    if (isNaN(pointsNum) || pointsNum <= 0) {
+      setRedeemError('請輸入有效的積分數量')
+      return
+    }
+    if (pointsNum > redeemingCustomer.loyalty_points) {
+      setRedeemError(`積分不足，現有 ${redeemingCustomer.loyalty_points} 點`)
+      return
+    }
+    if (redeemType === 'cash' && !redeemAccountId) {
+      setRedeemError('請選擇支出帳戶')
+      return
+    }
+
+    setProcessing(true)
+    setRedeemError('')
+
+    try {
+      const res = await fetch('/api/points-redemption', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_code: redeemingCustomer.customer_code,
+          points_used: pointsNum,
+          redemption_type: redeemType,
+          account_id: redeemType === 'cash' ? redeemAccountId : undefined,
+          note: redeemNote || undefined,
+        }),
+      })
+
+      const data = await res.json()
+
+      if (data.ok) {
+        mutate()
+        closeRedeemModal()
+        alert(`兌換成功！${data.data.points_used} 積分 → $${data.data.value_amount.toLocaleString()}\n${data.data.breakdown}`)
+      } else {
+        setRedeemError(data.error || '兌換失敗')
+      }
+    } catch {
+      setRedeemError('兌換失敗')
+    } finally {
+      setProcessing(false)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 p-4">
       <div className="mx-auto max-w-7xl">
@@ -522,6 +643,10 @@ export default function CustomersPage() {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={() => openRedeemModal(customer)}>
+                                <Gift className="mr-2 h-4 w-4" />
+                                兌換積分
+                              </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => openAdjustModal(customer)}>
                                 <Wallet className="mr-2 h-4 w-4" />
                                 調整購物金
@@ -859,6 +984,151 @@ export default function CustomersPage() {
                   className="flex-1 rounded bg-green-600 px-4 py-2 text-white hover:bg-green-700 disabled:bg-gray-300 dark:disabled:bg-gray-600"
                 >
                   {processing ? '處理中...' : '確認調整'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Points Redemption Modal */}
+      {redeemingCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
+          <div className="w-full max-w-md rounded-lg bg-white dark:bg-gray-800 p-6">
+            <h2 className="mb-4 text-2xl font-semibold text-gray-900 dark:text-gray-100">積分兌換</h2>
+
+            <div className="mb-4 rounded-lg bg-purple-50 dark:bg-purple-900/20 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                  {redeemingCustomer.customer_name}
+                  <span className="ml-1 text-gray-500 dark:text-gray-400">({redeemingCustomer.customer_code})</span>
+                </span>
+                <span className="text-xl font-bold text-purple-600 dark:text-purple-400">
+                  {redeemingCustomer.loyalty_points.toLocaleString()} 積分
+                </span>
+              </div>
+            </div>
+
+            {redeemError && (
+              <div className="mb-4 rounded bg-red-50 dark:bg-red-900/30 p-3 text-red-700 dark:text-red-200">
+                {redeemError}
+              </div>
+            )}
+
+            <form onSubmit={handleRedeem} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-900 dark:text-gray-100">
+                  使用積分 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max={redeemingCustomer.loyalty_points}
+                  value={redeemPoints}
+                  onChange={(e) => setRedeemPoints(e.target.value)}
+                  placeholder={`1 ~ ${redeemingCustomer.loyalty_points}`}
+                  className="w-full rounded border border-gray-300 dark:border-gray-600 px-3 py-2 text-gray-900 dark:text-gray-100 dark:bg-gray-700"
+                  required
+                />
+              </div>
+
+              {/* 即時階梯預覽 */}
+              {(() => {
+                const pts = parseInt(redeemPoints)
+                if (!isNaN(pts) && pts > 0) {
+                  const preview = calcRedemptionPreview(pts)
+                  if (!preview) return null
+                  return (
+                    <div className="rounded-lg border border-purple-200 dark:border-purple-700 bg-purple-50 dark:bg-purple-900/20 p-3">
+                      <div className="mb-1 text-xs font-medium text-purple-600 dark:text-purple-400">兌換金額</div>
+                      {preview.parts.map((p, i) => (
+                        <div key={i} className="text-xs text-gray-600 dark:text-gray-400">{p}</div>
+                      ))}
+                      <div className="mt-2 text-xl font-bold text-purple-700 dark:text-purple-300">
+                        = ${preview.value.toLocaleString()}
+                      </div>
+                    </div>
+                  )
+                }
+                return null
+              })()}
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-900 dark:text-gray-100">
+                  兌換方式 <span className="text-red-500">*</span>
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRedeemType('store_credit')}
+                    className={`flex-1 rounded py-2 text-sm font-medium transition-colors ${
+                      redeemType === 'store_credit'
+                        ? 'bg-purple-600 text-white'
+                        : 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600'
+                    }`}
+                  >
+                    換購物金
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRedeemType('cash')}
+                    className={`flex-1 rounded py-2 text-sm font-medium transition-colors ${
+                      redeemType === 'cash'
+                        ? 'bg-green-600 text-white'
+                        : 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600'
+                    }`}
+                  >
+                    換現金
+                  </button>
+                </div>
+              </div>
+
+              {redeemType === 'cash' && (
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-900 dark:text-gray-100">
+                    支出帳戶 <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={redeemAccountId}
+                    onChange={(e) => setRedeemAccountId(e.target.value)}
+                    className="w-full rounded border border-gray-300 dark:border-gray-600 px-3 py-2 text-gray-900 dark:text-gray-100 dark:bg-gray-700"
+                    required
+                  >
+                    <option value="">請選擇帳戶</option>
+                    {accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.account_name}（餘額 ${Number(acc.balance).toLocaleString()}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-900 dark:text-gray-100">備註</label>
+                <input
+                  type="text"
+                  value={redeemNote}
+                  onChange={(e) => setRedeemNote(e.target.value)}
+                  placeholder="選填"
+                  className="w-full rounded border border-gray-300 dark:border-gray-600 px-3 py-2 text-gray-900 dark:text-gray-100 dark:bg-gray-700"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={closeRedeemModal}
+                  className="flex-1 rounded border border-gray-300 dark:border-gray-600 px-4 py-2 text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-700"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={processing}
+                  className="flex-1 rounded bg-purple-600 px-4 py-2 text-white hover:bg-purple-700 disabled:bg-gray-300 dark:disabled:bg-gray-600"
+                >
+                  {processing ? '處理中...' : '確認兌換'}
                 </button>
               </div>
             </form>

@@ -4,7 +4,7 @@ import { expenseSchema } from '@/lib/schemas'
 import { fromZodError } from 'zod-validation-error'
 import { updateAccountBalance } from '@/lib/account-service'
 
-// GET /api/expenses - List all expenses
+// GET /api/expenses - List expenses
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams
@@ -12,38 +12,57 @@ export async function GET(request: NextRequest) {
     const accountId = searchParams.get('account_id')
     const dateFrom = searchParams.get('date_from')
     const dateTo = searchParams.get('date_to')
+    const pageParam = searchParams.get('page')
+    const pageSize = parseInt(searchParams.get('pageSize') || '20')
 
-    let query = (supabaseServer
-      .from('expenses') as any)
-      .select(`
-        *,
-        accounts:account_id (
-          id,
-          account_name,
-          account_type,
-          balance
-        )
-      `)
-      .order('date', { ascending: false })
-      .order('created_at', { ascending: false })
-
-    if (category) {
-      query = query.eq('category', category)
+    const applyFilters = (q: any) => {
+      if (category) q = q.eq('category', category)
+      if (accountId) q = q.eq('account_id', accountId)
+      if (dateFrom) q = q.gte('date', dateFrom)
+      if (dateTo) q = q.lte('date', dateTo)
+      return q
     }
 
-    if (accountId) {
-      query = query.eq('account_id', accountId)
+    // 分頁模式（UI 使用）
+    if (pageParam !== null) {
+      const page = Math.max(1, parseInt(pageParam) || 1)
+
+      // 取得符合條件的總筆數與總金額（只抓 amount 欄位，輕量）
+      const { data: allAmounts, error: sumError } = await applyFilters(
+        (supabaseServer.from('expenses') as any).select('amount')
+      )
+      if (sumError) return NextResponse.json({ ok: false, error: sumError.message }, { status: 500 })
+
+      const total = allAmounts?.length || 0
+      const totalAmount = (allAmounts || []).reduce((s: number, r: any) => s + (r.amount || 0), 0)
+      const totalPages = Math.ceil(total / pageSize)
+
+      // 取得當頁資料
+      const from = (page - 1) * pageSize
+      const { data, error } = await applyFilters(
+        (supabaseServer.from('expenses') as any)
+          .select(`*, accounts:account_id (id, account_name, account_type, balance)`)
+          .order('date', { ascending: false })
+          .order('created_at', { ascending: false })
+      ).range(from, from + pageSize - 1)
+
+      if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
+
+      return NextResponse.json({
+        ok: true,
+        data: data || [],
+        meta: { total, totalAmount, page, pageSize, totalPages }
+      })
     }
 
-    if (dateFrom) {
-      query = query.gte('date', dateFrom)
-    }
+    // 全量模式（報表使用，無 page 參數）
+    let query = applyFilters(
+      (supabaseServer.from('expenses') as any)
+        .select(`*, accounts:account_id (id, account_name, account_type, balance)`)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false })
+    )
 
-    if (dateTo) {
-      query = query.lte('date', dateTo)
-    }
-
-    // 批次載入全部費用（避免 Supabase 1000 筆上限）
     const BATCH = 1000
     let batchFrom = 0
     const allData: any[] = []
@@ -58,19 +77,11 @@ export async function GET(request: NextRequest) {
       batchFrom += BATCH
     }
 
-    if (fetchError) {
-      return NextResponse.json(
-        { ok: false, error: fetchError.message },
-        { status: 500 }
-      )
-    }
+    if (fetchError) return NextResponse.json({ ok: false, error: fetchError.message }, { status: 500 })
 
     return NextResponse.json({ ok: true, data: allData })
   } catch (error) {
-    return NextResponse.json(
-      { ok: false, error: '系統錯誤' },
-      { status: 500 }
-    )
+    return NextResponse.json({ ok: false, error: '系統錯誤' }, { status: 500 })
   }
 }
 

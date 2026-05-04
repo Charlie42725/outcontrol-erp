@@ -13,7 +13,7 @@ export interface AccountUpdateParams {
   paymentMethod?: string             // 付款方式（用於自動解析帳戶）
   amount: number                     // 金額
   direction: 'increase' | 'decrease' // 增加或減少
-  transactionType: 'purchase_payment' | 'customer_payment' | 'sale' | 'expense' | 'adjustment' | 'transfer_out' | 'transfer_in'
+  transactionType: 'purchase_payment' | 'customer_payment' | 'sale' | 'expense' | 'adjustment' | 'transfer_out' | 'transfer_in' | 'points_redemption'
   referenceId: string                // 關聯記錄 ID
   referenceNo?: string               // 關聯單號
   note?: string
@@ -332,7 +332,7 @@ export async function getAccountTransactions(
   options?: {
     startDate?: string
     endDate?: string
-    transactionType?: 'purchase_payment' | 'customer_payment' | 'sale' | 'expense' | 'adjustment'
+    transactionType?: 'purchase_payment' | 'customer_payment' | 'sale' | 'expense' | 'adjustment' | 'points_redemption'
     limit?: number
     page?: number
   }

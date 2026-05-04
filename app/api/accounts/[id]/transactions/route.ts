@@ -12,7 +12,7 @@ export async function GET(
     const page = searchParams.get('page') ? parseInt(searchParams.get('page')!) : 1
     const startDate = searchParams.get('startDate') || undefined
     const endDate = searchParams.get('endDate') || undefined
-    const transactionType = searchParams.get('transactionType') as 'purchase_payment' | 'customer_payment' | 'sale' | 'expense' | 'adjustment' | null
+    const transactionType = searchParams.get('transactionType') as 'purchase_payment' | 'customer_payment' | 'sale' | 'expense' | 'adjustment' | 'points_redemption' | null
 
     // Use supabaseServer directly as it is the initialized client in this project
     const { data, count, error } = await getAccountTransactions(supabaseServer, id, {

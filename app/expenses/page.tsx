@@ -1,11 +1,12 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { useRouter } from 'next/navigation'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { SWR_KEYS, expensesKey } from '@/lib/swr/keys'
-import { MoreHorizontal, Edit, Trash2 } from 'lucide-react'
+import { rawFetcher } from '@/lib/swr/fetcher'
+import { MoreHorizontal, Edit, Trash2, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -60,6 +61,11 @@ export default function ExpensesPage() {
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [deleting, setDeleting] = useState<number | null>(null)
+  const [page, setPage] = useState(1)
+  const PAGE_SIZE = 20
+
+  // 篩選條件變動時重置頁碼
+  useEffect(() => { setPage(1) }, [categoryFilter, accountFilter, dateFrom, dateTo])
 
   // Auth
   const { data: authData } = useSWR<{ role: 'admin' | 'staff' }>(SWR_KEYS.AUTH_ME)
@@ -72,15 +78,22 @@ export default function ExpensesPage() {
   // 員工只能看到零用金帳戶
   const availableAccounts = isAdmin ? accounts : accounts.filter(acc => acc.account_type === 'petty_cash')
 
-  // Expenses
+  // Expenses（分頁）
   const expenseSwrKey = expensesKey({
     ...(categoryFilter ? { category: categoryFilter } : {}),
     ...(accountFilter ? { account_id: accountFilter } : {}),
     ...(dateFrom ? { date_from: dateFrom } : {}),
     ...(dateTo ? { date_to: dateTo } : {}),
+    page: String(page),
+    pageSize: String(PAGE_SIZE),
   })
-  const { data: rawExpenses = [], isLoading: loading, mutate } = useSWR<any[]>(expenseSwrKey)
-  // API 已經包含關聯的帳戶資訊（accounts 欄位），重命名為 account
+  const { data: expenseResponse, isLoading: loading, mutate } = useSWR<{
+    data: any[]
+    meta: { total: number; totalAmount: number; page: number; pageSize: number; totalPages: number }
+  }>(expenseSwrKey, rawFetcher)
+
+  const rawExpenses = expenseResponse?.data || []
+  const meta = expenseResponse?.meta
   const expenses: ExpenseWithAccount[] = rawExpenses.map((expense: any) => ({
     ...expense,
     account: expense.accounts,
@@ -116,7 +129,10 @@ export default function ExpensesPage() {
   // 員工只顯示零用金帳戶的費用
   const pettyAccountIds = new Set(accounts.filter(acc => acc.account_type === 'petty_cash').map(acc => acc.id))
   const displayedExpenses = isAdmin ? expenses : expenses.filter(exp => exp.account_id && pettyAccountIds.has(exp.account_id))
-  const totalAmount = displayedExpenses.reduce((sum, exp) => sum + exp.amount, 0)
+  // totalAmount 從 meta 取得（含所有頁面），若尚未載入則從當頁加總
+  const totalAmount = meta?.totalAmount ?? displayedExpenses.reduce((sum, exp) => sum + exp.amount, 0)
+  const totalPages = meta?.totalPages ?? 1
+  const totalCount = meta?.total ?? 0
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 p-4">
@@ -327,6 +343,58 @@ export default function ExpensesPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {/* 分頁控制 */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between border-t px-4 py-3">
+              <span className="text-sm text-gray-500 dark:text-gray-400">
+                共 {totalCount} 筆，第 {page} / {totalPages} 頁
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setPage(1)}
+                  disabled={page === 1}
+                  className="rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-gray-400 dark:hover:bg-gray-700"
+                >
+                  «
+                </button>
+                <button
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  disabled={page === 1}
+                  className="rounded p-1 text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-gray-400 dark:hover:bg-gray-700"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                  const start = Math.max(1, Math.min(page - 2, totalPages - 4))
+                  const p = start + i
+                  return (
+                    <button
+                      key={p}
+                      onClick={() => setPage(p)}
+                      className={`rounded px-3 py-1 text-sm ${p === page ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700'}`}
+                    >
+                      {p}
+                    </button>
+                  )
+                })}
+                <button
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  disabled={page === totalPages}
+                  className="rounded p-1 text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-gray-400 dark:hover:bg-gray-700"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setPage(totalPages)}
+                  disabled={page === totalPages}
+                  className="rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-gray-400 dark:hover:bg-gray-700"
+                >
+                  »
+                </button>
+              </div>
             </div>
           )}
         </div>
