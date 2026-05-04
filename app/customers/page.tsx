@@ -318,6 +318,45 @@ export default function CustomersPage() {
     setBalanceLogs([])
   }
 
+  // 積分記錄相關狀態
+  type PointsLog = {
+    id: string
+    amount: number
+    balance_before: number
+    balance_after: number
+    type: string
+    ref_type: string | null
+    ref_no: string | null
+    note: string | null
+    created_at: string
+  }
+  const [pointsLogsCustomer, setPointsLogsCustomer] = useState<Customer | null>(null)
+  const [pointsLogs, setPointsLogs] = useState<PointsLog[]>([])
+  const [pointsLogsLoading, setPointsLogsLoading] = useState(false)
+
+  const fetchPointsLogs = async (customerCode: string) => {
+    setPointsLogsLoading(true)
+    try {
+      const res = await fetch(`/api/customers/points-logs?customer_code=${customerCode}`)
+      const data = await res.json()
+      if (data.ok) setPointsLogs(data.data || [])
+    } catch {
+      console.error('Failed to fetch points logs')
+    } finally {
+      setPointsLogsLoading(false)
+    }
+  }
+
+  const openPointsLogsModal = (customer: Customer) => {
+    setPointsLogsCustomer(customer)
+    fetchPointsLogs(customer.customer_code)
+  }
+
+  const closePointsLogsModal = () => {
+    setPointsLogsCustomer(null)
+    setPointsLogs([])
+  }
+
   // 積分兌換相關狀態
   const [redeemingCustomer, setRedeemingCustomer] = useState<Customer | null>(null)
   const [redeemPoints, setRedeemPoints] = useState<string>('')
@@ -646,6 +685,10 @@ export default function CustomersPage() {
                               <DropdownMenuItem onClick={() => openRedeemModal(customer)}>
                                 <Gift className="mr-2 h-4 w-4" />
                                 兌換積分
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => openPointsLogsModal(customer)}>
+                                <History className="mr-2 h-4 w-4 text-purple-500" />
+                                積分記錄
                               </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => openAdjustModal(customer)}>
                                 <Wallet className="mr-2 h-4 w-4" />
@@ -987,6 +1030,107 @@ export default function CustomersPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Points Logs Modal */}
+      {pointsLogsCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
+          <div className="w-full max-w-2xl max-h-[80vh] rounded-lg bg-white dark:bg-gray-800 p-6 flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">積分記錄</h2>
+              <button
+                onClick={closePointsLogsModal}
+                className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-lg bg-purple-50 dark:bg-purple-900/20 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-sm font-medium text-gray-600 dark:text-gray-300">客戶：</span>
+                  <span className="ml-2 font-semibold text-gray-900 dark:text-gray-100">
+                    {pointsLogsCustomer.customer_name} ({pointsLogsCustomer.customer_code})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-sm font-medium text-gray-600 dark:text-gray-300">目前積分：</span>
+                  <span className="ml-2 text-xl font-bold text-purple-600 dark:text-purple-400">
+                    {pointsLogsCustomer.loyalty_points.toLocaleString()} 點
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto">
+              {pointsLogsLoading ? (
+                <div className="text-center py-8 text-gray-500 dark:text-gray-400">載入中...</div>
+              ) : pointsLogs.length === 0 ? (
+                <div className="text-center py-8 text-gray-500 dark:text-gray-400">沒有積分異動記錄</div>
+              ) : (
+                <table className="w-full">
+                  <thead className="bg-gray-50 dark:bg-gray-900 sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 dark:text-gray-400">日期</th>
+                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 dark:text-gray-400">類型</th>
+                      <th className="px-3 py-2 text-right text-xs font-semibold text-gray-600 dark:text-gray-400">異動</th>
+                      <th className="px-3 py-2 text-right text-xs font-semibold text-gray-600 dark:text-gray-400">餘額</th>
+                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 dark:text-gray-400">備註</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                    {pointsLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-gray-50 dark:hover:bg-gray-700">
+                        <td className="px-3 py-2 text-sm text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                          {new Date(log.created_at).toLocaleString('zh-TW', {
+                            year: 'numeric', month: '2-digit', day: '2-digit',
+                            hour: '2-digit', minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="px-3 py-2 text-sm">
+                          <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${
+                            log.type === 'earn'       ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400' :
+                            log.type === 'redeem'     ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400' :
+                            log.type === 'refund'     ? 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400' :
+                            'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
+                          }`}>
+                            {log.type === 'earn'       && '獲得'}
+                            {log.type === 'redeem'     && '兌換'}
+                            {log.type === 'refund'     && '退回'}
+                            {log.type === 'adjustment' && '調整'}
+                            {!['earn','redeem','refund','adjustment'].includes(log.type) && log.type}
+                          </span>
+                        </td>
+                        <td className={`px-3 py-2 text-sm text-right font-bold ${
+                          log.amount >= 0 ? 'text-green-600 dark:text-green-400' : 'text-purple-600 dark:text-purple-400'
+                        }`}>
+                          {log.amount >= 0 ? '+' : ''}{log.amount}
+                        </td>
+                        <td className="px-3 py-2 text-sm text-right text-gray-900 dark:text-gray-100 font-medium">
+                          {log.balance_after ?? '-'}
+                        </td>
+                        <td className="px-3 py-2 text-sm text-gray-600 dark:text-gray-400 max-w-[200px] truncate" title={log.note || ''}>
+                          {log.ref_no && <span className="text-blue-600 dark:text-blue-400 mr-1">{log.ref_no}</span>}
+                          {log.note || '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="mt-4 pt-4 border-t dark:border-gray-700">
+              <button
+                onClick={closePointsLogsModal}
+                className="w-full rounded bg-gray-200 dark:bg-gray-700 px-4 py-2 font-medium text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600"
+              >
+                關閉
+              </button>
+            </div>
           </div>
         </div>
       )}
