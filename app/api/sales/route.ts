@@ -173,36 +173,35 @@ export async function GET(request: NextRequest) {
     const deliveryQuantityMap: { [key: string]: number } = {}
 
     if (allSaleItemIds.length > 0) {
-      // 分批查詢避免 URL 過長（每批最多 50 個 ID）
+      // 並行分批查詢出貨狀態（每批 50 個 ID，全部並行執行）
       const BATCH_SIZE = 50
-      const allDeliveryItems: any[] = []
-
+      const batches: string[][] = []
       for (let i = 0; i < allSaleItemIds.length; i += BATCH_SIZE) {
-        const batchIds = allSaleItemIds.slice(i, i + BATCH_SIZE)
-        const { data: batchItems, error: batchError } = await (supabaseServer
-          .from('delivery_items') as any)
-          .select(`
-            sale_item_id,
-            quantity,
-            deliveries!inner (
-              status
-            )
-          `)
-          .in('sale_item_id', batchIds)
-          .eq('deliveries.status', 'confirmed')
-
-        if (!batchError && batchItems) {
-          allDeliveryItems.push(...batchItems)
-        }
+        batches.push(allSaleItemIds.slice(i, i + BATCH_SIZE))
       }
+
+      const batchResults = await Promise.all(
+        batches.map(batchIds =>
+          (supabaseServer.from('delivery_items') as any)
+            .select(`
+              sale_item_id,
+              quantity,
+              deliveries!inner (
+                status
+              )
+            `)
+            .in('sale_item_id', batchIds)
+            .eq('deliveries.status', 'confirmed')
+        )
+      )
+
+      const allDeliveryItems = batchResults.flatMap(r => r.data || [])
 
       // 計算每個 sale_item 已出貨的數量
       allDeliveryItems.forEach((di: any) => {
         const currentQty = deliveryQuantityMap[di.sale_item_id] || 0
         deliveryQuantityMap[di.sale_item_id] = currentQty + di.quantity
       })
-
-      console.log('[Sales API] deliveryQuantityMap entries:', Object.keys(deliveryQuantityMap).length)
     }
 
     // Calculate summary for each sale and add delivery status to items
@@ -281,14 +280,37 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Generate sale_no - 只取最大編號（避免 Supabase 預設 1000 筆 limit）
-    const { data: latestSale } = await (supabaseServer
-      .from('sales') as any)
-      .select('sale_no')
-      .order('created_at', { ascending: false })
-      .limit(100)
+    // Determine primary payment method
+    let primaryPaymentMethod = draft.payment_method
+    if (draft.payments && draft.payments.length > 0) {
+      const largest = draft.payments.reduce((max, p) => p.amount > max.amount ? p : max, draft.payments[0])
+      primaryPaymentMethod = largest.method
+    }
+
+    // 取得台灣時間 (UTC+8)
+    const now = new Date()
+    const taiwanTime = new Date(now.getTime() + 8 * 60 * 60 * 1000)
+    const createdAt = taiwanTime.toISOString()
+
+    // === 並行預查詢：sale_no、帳戶、營業日 一次拿完 ===
+    const [latestSaleResult, accountResult, businessDayResult] = await Promise.all([
+      (supabaseServer.from('sales') as any)
+        .select('sale_no')
+        .order('created_at', { ascending: false })
+        .limit(5),
+      (supabaseServer.from('accounts') as any)
+        .select('id')
+        .eq('payment_method_code', primaryPaymentMethod)
+        .eq('is_active', true)
+        .single(),
+      (supabaseServer.from('business_day_settings') as any)
+        .select('current_business_date')
+        .eq('source', draft.source)
+        .single(),
+    ])
 
     let saleCount = 0
+    const latestSale = latestSaleResult.data
     if (latestSale && latestSale.length > 0) {
       const maxNumber = latestSale.reduce((max: number, sale: any) => {
         const match = sale.sale_no.match(/\d+/)
@@ -302,46 +324,12 @@ export async function POST(request: NextRequest) {
     }
 
     let saleNo = generateCode('S', saleCount)
-
-    // Determine primary payment method and account
-    // If payments array provided, use largest amount; otherwise use single payment_method
-    let primaryPaymentMethod = draft.payment_method
-    if (draft.payments && draft.payments.length > 0) {
-      // Find payment with largest amount
-      const largest = draft.payments.reduce((max, p) => p.amount > max.amount ? p : max, draft.payments[0])
-      primaryPaymentMethod = largest.method
+    const accountId = accountResult.data?.id || null
+    let saleDate = taiwanTime.toISOString().split('T')[0]
+    if (businessDayResult.data?.current_business_date) {
+      saleDate = businessDayResult.data.current_business_date
     }
 
-    // Get account_id based on primary payment_method
-    const { data: account } = await (supabaseServer
-      .from('accounts') as any)
-      .select('id')
-      .eq('payment_method_code', primaryPaymentMethod)
-      .eq('is_active', true)
-      .single()
-
-    const accountId = account?.id || null
-
-    // 取得台灣時間 (UTC+8)
-    const now = new Date()
-    const taiwanTime = new Date(now.getTime() + 8 * 60 * 60 * 1000)
-    const createdAt = taiwanTime.toISOString() // 完整的台灣時間戳記
-
-    // 從 business_day_settings 取得當前營業日
-    // 這樣即使跨日（凌晨）營業，在日結前的銷售仍會記錄到正確的營業日
-    let saleDate = taiwanTime.toISOString().split('T')[0] // 預設使用當前日期
-
-    const { data: businessDaySetting } = await (supabaseServer
-      .from('business_day_settings') as any)
-      .select('current_business_date')
-      .eq('source', draft.source)
-      .single()
-
-    if (businessDaySetting?.current_business_date) {
-      saleDate = businessDaySetting.current_business_date
-    }
-
-    // Start transaction-like operations
     // 1. Create sale (draft) — 含重試機制避免 sale_no 重複
     let sale: any = null
     let saleError: any = null
@@ -351,7 +339,7 @@ export async function POST(request: NextRequest) {
         .insert({
           sale_no: saleNo,
           customer_code: draft.customer_code || null,
-          sale_date: saleDate, // 設定台灣時間的日期
+          sale_date: saleDate,
           source: draft.source,
           payment_method: draft.payment_method,
           account_id: accountId,
@@ -361,17 +349,16 @@ export async function POST(request: NextRequest) {
           discount_value: draft.discount_value || 0,
           status: 'draft',
           total: 0,
-          fulfillment_status: 'none', // 初始為未履約
+          fulfillment_status: 'none',
           delivery_method: delivery_method || null,
           expected_delivery_date: expected_delivery_date || null,
           delivery_note: delivery_note || null,
-          created_at: createdAt, // 手動設定為台灣時間
+          created_at: createdAt,
         })
         .select()
         .single()
 
       if (error?.code === '23505' && error?.message?.includes('sale_no')) {
-        // sale_no 重複，直接遞增編號再試
         const match = saleNo.match(/\d+/)
         const currentNum = match ? parseInt(match[0], 10) : saleCount
         saleNo = generateCode('S', currentNum)
@@ -391,21 +378,31 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // 2. Check stock availability for each item（批次查詢優化）
-    // 分離一般商品和一番賞
+    // 2. 並行批次查詢商品和一番賞（含成本欄位，避免後續逐筆查詢）
     const productIds = draft.items.filter(i => !i.ichiban_kuji_prize_id).map(i => i.product_id)
     const prizeIds = draft.items.filter(i => i.ichiban_kuji_prize_id).map(i => i.ichiban_kuji_prize_id).filter((id): id is string => !!id)
 
-    // 批次查詢商品（含積分欄位）
-    let productMap = new Map<string, { stock: number; allow_negative: boolean; name: string; is_points_base: boolean; points_cost: number | null }>()
-    if (productIds.length > 0) {
-      const { data: products } = await (supabaseServer
-        .from('products') as any)
-        .select('id, stock, allow_negative, name, is_points_base, points_cost')
-        .in('id', productIds)
-      if (products) {
-        productMap = new Map(products.map((p: any) => [p.id, p]))
-      }
+    let productMap = new Map<string, { stock: number; allow_negative: boolean; name: string; is_points_base: boolean; points_cost: number | null; cost: number | null; avg_cost: number | null }>()
+    let prizeMap = new Map<string, { remaining: number; prize_tier: string; prize_name: string | null; kuji_id: string | null }>()
+
+    const [productsResult, prizesResult] = await Promise.all([
+      productIds.length > 0
+        ? (supabaseServer.from('products') as any)
+            .select('id, stock, allow_negative, name, is_points_base, points_cost, cost, avg_cost')
+            .in('id', productIds)
+        : Promise.resolve({ data: [], error: null }),
+      prizeIds.length > 0
+        ? (supabaseServer.from('ichiban_kuji_prizes') as any)
+            .select('id, remaining, prize_tier, prize_name, kuji_id')
+            .in('id', prizeIds)
+        : Promise.resolve({ data: [], error: null }),
+    ])
+
+    if (productsResult.data) {
+      productMap = new Map(productsResult.data.map((p: any) => [p.id, p]))
+    }
+    if (prizesResult.data) {
+      prizeMap = new Map(prizesResult.data.map((p: any) => [p.id, p]))
     }
 
     // 積分安全檢查：積分底數商品必須有客戶
@@ -431,7 +428,6 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         )
       }
-      // 計算本次同時獲得的積分（積分底數）
       let totalPointsEarned = 0
       for (const item of draft.items) {
         if (item.product_id && !item.ichiban_kuji_prize_id) {
@@ -453,18 +449,6 @@ export async function POST(request: NextRequest) {
           { ok: false, error: `積分不足！需要 ${totalManualPointsNeeded} 積分，目前 ${currentPoints + totalPointsEarned} 積分` },
           { status: 400 }
         )
-      }
-    }
-
-    // 批次查詢一番賞
-    let prizeMap = new Map<string, { remaining: number; prize_tier: string }>()
-    if (prizeIds.length > 0) {
-      const { data: prizes } = await (supabaseServer
-        .from('ichiban_kuji_prizes') as any)
-        .select('id, remaining, prize_tier')
-        .in('id', prizeIds)
-      if (prizes) {
-        prizeMap = new Map(prizes.map((p: any) => [p.id, p]))
       }
     }
 
@@ -507,24 +491,27 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 3. 複選獎：驗證 selection_option_id 並取得 product 資訊
-    // 建立 optionMap 以便後續使用
+    // 3. 批次查詢複選獎選項（一次查完，不再逐筆）
     const optionMap = new Map<string, any>()
-    for (const item of draft.items) {
-      if (item.selection_option_id) {
-        const { data: option, error: optErr } = await (supabaseServer
-          .from('ichiban_kuji_prize_options') as any)
-          .select('id, prize_id, product_id, is_consumed, products(id, name, item_code, cost)')
-          .eq('id', item.selection_option_id)
-          .single()
+    const selectionOptionIds = [...new Set(
+      draft.items.filter(i => i.selection_option_id).map(i => i.selection_option_id!)
+    )]
 
-        if (optErr || !option) {
-          await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
-          return NextResponse.json(
-            { ok: false, error: `找不到複選獎選項: ${item.selection_option_id}` },
-            { status: 400 }
-          )
-        }
+    if (selectionOptionIds.length > 0) {
+      const { data: options, error: optionsError } = await (supabaseServer
+        .from('ichiban_kuji_prize_options') as any)
+        .select('id, prize_id, product_id, is_consumed, products(id, name, item_code, cost)')
+        .in('id', selectionOptionIds)
+
+      if (optionsError) {
+        await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
+        return NextResponse.json(
+          { ok: false, error: `找不到複選獎選項` },
+          { status: 400 }
+        )
+      }
+
+      for (const option of options || []) {
         if (option.is_consumed) {
           await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
           return NextResponse.json(
@@ -532,95 +519,100 @@ export async function POST(request: NextRequest) {
             { status: 400 }
           )
         }
-        optionMap.set(item.selection_option_id, option)
+        optionMap.set(option.id, option)
+      }
+
+      for (const id of selectionOptionIds) {
+        if (!optionMap.has(id)) {
+          await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
+          return NextResponse.json(
+            { ok: false, error: `找不到複選獎選項: ${id}` },
+            { status: 400 }
+          )
+        }
       }
     }
 
-    // Get product details and insert sale items (subtotal is auto-calculated by database)
-    const saleItems = await Promise.all(
-      draft.items.map(async (item) => {
-        // 複選獎：使用選項的 product
-        if (item.selection_option_id) {
-          const option = optionMap.get(item.selection_option_id)
-          const optProduct = option?.products
+    // 批次預查一番賞 kuji 資料（避免後續逐筆查詢）
+    const allKujiIds = [...new Set([
+      ...draft.items.filter(i => i.ichiban_kuji_id).map(i => i.ichiban_kuji_id!),
+      ...draft.items
+        .filter(i => i.ichiban_kuji_prize_id && !i.product_id && !i.ichiban_kuji_id)
+        .map(i => prizeMap.get(i.ichiban_kuji_prize_id!)?.kuji_id)
+        .filter((id): id is string => !!id),
+    ])]
 
-          const { data: kuji } = await (supabaseServer
-            .from('ichiban_kuji') as any)
-            .select('avg_cost, name')
-            .eq('id', item.ichiban_kuji_id)
-            .single()
+    const kujiMap = new Map<string, { avg_cost: number; name: string }>()
+    if (allKujiIds.length > 0) {
+      const { data: kujis } = await (supabaseServer
+        .from('ichiban_kuji') as any)
+        .select('id, avg_cost, name')
+        .in('id', allKujiIds)
+      if (kujis) {
+        kujis.forEach((k: any) => kujiMap.set(k.id, k))
+      }
+    }
 
-          const { data: prize } = await (supabaseServer
-            .from('ichiban_kuji_prizes') as any)
-            .select('prize_tier')
-            .eq('id', item.ichiban_kuji_prize_id)
-            .single()
-
-          return {
-            sale_id: sale.id,
-            product_id: optProduct?.id || option?.product_id,
-            quantity: item.quantity,
-            price: item.price,
-            cost: kuji?.avg_cost || 0,
-            snapshot_name: `${kuji?.name || ''} ${prize?.prize_tier || ''} - ${optProduct?.name || ''}`,
-            ichiban_kuji_prize_id: item.ichiban_kuji_prize_id || null,
-            ichiban_kuji_id: item.ichiban_kuji_id || null,
-          }
-        }
-
-        // 官方套賞項沒有 product_id，需從 prize + kuji 取得資訊
-        if (item.ichiban_kuji_prize_id && !item.product_id) {
-          const { data: prize } = await (supabaseServer
-            .from('ichiban_kuji_prizes') as any)
-            .select('prize_tier, prize_name, kuji_id')
-            .eq('id', item.ichiban_kuji_prize_id)
-            .single()
-
-          const { data: kuji } = await (supabaseServer
-            .from('ichiban_kuji') as any)
-            .select('avg_cost, name')
-            .eq('id', item.ichiban_kuji_id || prize?.kuji_id)
-            .single()
-
-          const displayName = prize?.prize_name || prize?.prize_tier || ''
-          return {
-            sale_id: sale.id,
-            product_id: null,
-            quantity: item.quantity,
-            price: item.price,
-            cost: kuji?.avg_cost || 0,
-            snapshot_name: displayName ? `${kuji?.name || ''} ${displayName}` : null,
-            ichiban_kuji_prize_id: item.ichiban_kuji_prize_id,
-            ichiban_kuji_id: item.ichiban_kuji_id || prize?.kuji_id || null,
-          }
-        }
-
-        const productFromMap = item.product_id ? productMap.get(item.product_id) : null
-        const { data: product } = await (supabaseServer
-          .from('products') as any)
-          .select('name, cost, avg_cost')
-          .eq('id', item.product_id)
-          .single()
-
-        const isPointsBase = productFromMap?.is_points_base === true
-        const manualPointsUsed = item.points_used_manual || 0
-        const isPointsRedemption = manualPointsUsed > 0
+    // 同步組建 saleItems，全部用預載資料，零額外查詢
+    const saleItems = draft.items.map((item) => {
+      // 複選獎：使用選項的 product
+      if (item.selection_option_id) {
+        const option = optionMap.get(item.selection_option_id)
+        const optProduct = option?.products
+        const kuji = item.ichiban_kuji_id ? kujiMap.get(item.ichiban_kuji_id) : null
+        const prize = item.ichiban_kuji_prize_id ? prizeMap.get(item.ichiban_kuji_prize_id) : null
 
         return {
           sale_id: sale.id,
-          product_id: item.product_id,
+          product_id: optProduct?.id || option?.product_id,
           quantity: item.quantity,
           price: item.price,
-          cost: product?.avg_cost || product?.cost || 0,  // 優先使用加權平均成本
-          snapshot_name: product?.name || null,
+          cost: kuji?.avg_cost || 0,
+          snapshot_name: `${kuji?.name || ''} ${prize?.prize_tier || ''} - ${optProduct?.name || ''}`,
           ichiban_kuji_prize_id: item.ichiban_kuji_prize_id || null,
           ichiban_kuji_id: item.ichiban_kuji_id || null,
-          is_points_redemption: isPointsRedemption,
-          points_earned: isPointsBase && !isPointsRedemption ? item.quantity : 0,
-          points_used: manualPointsUsed,
         }
-      })
-    )
+      }
+
+      // 官方套賞項沒有 product_id
+      if (item.ichiban_kuji_prize_id && !item.product_id) {
+        const prize = prizeMap.get(item.ichiban_kuji_prize_id)
+        const kujiId = item.ichiban_kuji_id || prize?.kuji_id
+        const kuji = kujiId ? kujiMap.get(kujiId) : null
+        const displayName = prize?.prize_name || prize?.prize_tier || ''
+
+        return {
+          sale_id: sale.id,
+          product_id: null,
+          quantity: item.quantity,
+          price: item.price,
+          cost: kuji?.avg_cost || 0,
+          snapshot_name: displayName ? `${kuji?.name || ''} ${displayName}` : null,
+          ichiban_kuji_prize_id: item.ichiban_kuji_prize_id,
+          ichiban_kuji_id: item.ichiban_kuji_id || prize?.kuji_id || null,
+        }
+      }
+
+      // 一般商品：直接用 productMap（已含 cost, avg_cost），無需額外查詢
+      const productFromMap = item.product_id ? productMap.get(item.product_id) : null
+      const isPointsBase = productFromMap?.is_points_base === true
+      const manualPointsUsed = item.points_used_manual || 0
+      const isPointsRedemption = manualPointsUsed > 0
+
+      return {
+        sale_id: sale.id,
+        product_id: item.product_id,
+        quantity: item.quantity,
+        price: item.price,
+        cost: productFromMap?.avg_cost || productFromMap?.cost || 0,
+        snapshot_name: productFromMap?.name || null,
+        ichiban_kuji_prize_id: item.ichiban_kuji_prize_id || null,
+        ichiban_kuji_id: item.ichiban_kuji_id || null,
+        is_points_redemption: isPointsRedemption,
+        points_earned: isPointsBase && !isPointsRedemption ? item.quantity : 0,
+        points_used: manualPointsUsed,
+      }
+    })
 
     const { data: insertedSaleItems, error: itemsError } = await (supabaseServer
       .from('sale_items') as any)
@@ -787,83 +779,66 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 5. Deduct ONLY ichiban kuji remaining (product stock is auto-deducted by DB trigger)
-    for (let idx = 0; idx < draft.items.length; idx++) {
-      const item = draft.items[idx]
-      const insertedItem = insertedSaleItems[idx]
-      // 如果是從一番賞售出，扣除一番賞的 remaining
+    // 5. 並行扣一番賞 remaining（使用預載的 prizeMap，無需重複查詢）
+    // 按 prize ID 彙總數量（防止同一 prize 多筆）
+    const prizeDeductions = new Map<string, number>()
+    for (const item of draft.items) {
       if (item.ichiban_kuji_prize_id) {
-        const { data: prize, error: fetchPrizeError } = await (supabaseServer
-          .from('ichiban_kuji_prizes') as any)
-          .select('remaining')
-          .eq('id', item.ichiban_kuji_prize_id)
-          .single()
-
-        if (fetchPrizeError) {
-          // Rollback: delete items and sale
-          await (supabaseServer.from('sale_items') as any).delete().eq('sale_id', sale.id)
-          await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
-          return NextResponse.json(
-            { ok: false, error: `Failed to fetch prize: ${fetchPrizeError.message}` },
-            { status: 500 }
-          )
-        }
-
-        // 檢查一番賞庫存
-        if (prize.remaining < item.quantity) {
-          // Rollback: delete items and sale
-          await (supabaseServer.from('sale_items') as any).delete().eq('sale_id', sale.id)
-          await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
-          return NextResponse.json(
-            { ok: false, error: `該賞已售完或庫存不足` },
-            { status: 400 }
-          )
-        }
-
-        // 扣除一番賞庫的 remaining
-        const { error: updatePrizeError } = await (supabaseServer
-          .from('ichiban_kuji_prizes') as any)
-          .update({ remaining: prize.remaining - item.quantity })
-          .eq('id', item.ichiban_kuji_prize_id)
-
-        if (updatePrizeError) {
-          // Rollback: delete items and sale
-          await (supabaseServer.from('sale_items') as any).delete().eq('sale_id', sale.id)
-          await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
-          return NextResponse.json(
-            { ok: false, error: `Failed to deduct prize inventory: ${updatePrizeError.message}` },
-            { status: 500 }
-          )
-        }
-
-        // 複選獎：標記選項為已消耗
-        if (item.selection_option_id && insertedItem) {
-          const { error: consumeError } = await (supabaseServer
-            .from('ichiban_kuji_prize_options') as any)
-            .update({
-              is_consumed: true,
-              consumed_sale_item_id: insertedItem.id,
-            })
-            .eq('id', item.selection_option_id)
-
-          if (consumeError) {
-            console.error(`[Sales API] Failed to consume option ${item.selection_option_id}:`, consumeError)
-          }
-        }
+        prizeDeductions.set(
+          item.ichiban_kuji_prize_id,
+          (prizeDeductions.get(item.ichiban_kuji_prize_id) || 0) + item.quantity
+        )
       }
     }
 
-    // 6. Update sale to confirmed（不扣庫存，改由 delivery confirmed 扣庫存）
-    // 注意：fulfillment_status 會在創建出貨單後根據部分出貨邏輯更新
+    if (prizeDeductions.size > 0) {
+      const prizeUpdateResults = await Promise.all(
+        [...prizeDeductions.entries()].map(([prizeId, qty]) => {
+          const currentRemaining = prizeMap.get(prizeId)!.remaining
+          return (supabaseServer.from('ichiban_kuji_prizes') as any)
+            .update({ remaining: currentRemaining - qty })
+            .eq('id', prizeId)
+        })
+      )
+
+      const prizeUpdateError = prizeUpdateResults.find((r: any) => r.error)?.error
+      if (prizeUpdateError) {
+        await (supabaseServer.from('sale_items') as any).delete().eq('sale_id', sale.id)
+        await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
+        return NextResponse.json(
+          { ok: false, error: `Failed to deduct prize inventory: ${prizeUpdateError.message}` },
+          { status: 500 }
+        )
+      }
+    }
+
+    // 並行標記複選獎選項為已消耗
+    const optionConsumeOps = insertedSaleItems
+      .map((saleItem: any, index: number) => ({ saleItem, draftItem: draft.items[index] }))
+      .filter(({ draftItem }: any) => draftItem.selection_option_id)
+      .map(({ saleItem, draftItem }: any) =>
+        (supabaseServer.from('ichiban_kuji_prize_options') as any)
+          .update({ is_consumed: true, consumed_sale_item_id: saleItem.id })
+          .eq('id', draftItem.selection_option_id)
+      )
+
+    if (optionConsumeOps.length > 0) {
+      const consumeResults = await Promise.all(optionConsumeOps)
+      consumeResults.forEach((r: any) => {
+        if (r.error) console.error(`[Sales API] Failed to consume option:`, r.error)
+      })
+    }
+
+    // 6. Update sale to confirmed
     const { data: confirmedSale, error: confirmError } = await (supabaseServer
       .from('sales') as any)
       .update({
-        subtotal: subtotal,  // 原始銷售額 (Gross Sales)
-        discount_amount: discountAmount,  // 折扣金額
-        store_credit_used: storeCreditUsed,  // 使用的購物金
-        total: finalTotal,  // 實收金額 (Net Collected) = subtotal - discount - store_credit
+        subtotal: subtotal,
+        discount_amount: discountAmount,
+        store_credit_used: storeCreditUsed,
+        total: finalTotal,
         status: 'confirmed',
-        updated_at: taiwanTime.toISOString(), // 使用台灣時間
+        updated_at: taiwanTime.toISOString(),
       })
       .eq('id', sale.id)
       .select()
@@ -885,7 +860,6 @@ export async function POST(request: NextRequest) {
             .update({ store_credit: newBalance })
             .eq('customer_code', draft.customer_code)
 
-          // 記錄退還日誌 (Bug fix: 原本漏記)
           await (supabaseServer
             .from('customer_balance_logs') as any)
             .insert({
@@ -903,25 +877,18 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Rollback: restore ONLY ichiban kuji remaining
-      for (const item of draft.items) {
-        // 恢復一番賞庫存
-        if (item.ichiban_kuji_prize_id) {
-          const { data: prize } = await (supabaseServer
-            .from('ichiban_kuji_prizes') as any)
-            .select('remaining')
-            .eq('id', item.ichiban_kuji_prize_id)
-            .single()
-
-          if (prize) {
-            await (supabaseServer
-              .from('ichiban_kuji_prizes') as any)
-              .update({ remaining: prize.remaining + item.quantity })
-              .eq('id', item.ichiban_kuji_prize_id)
-          }
-        }
+      // Rollback: restore ichiban kuji remaining（並行）
+      if (prizeDeductions.size > 0) {
+        await Promise.all(
+          [...prizeDeductions.entries()].map(([prizeId]) => {
+            const originalRemaining = prizeMap.get(prizeId)!.remaining
+            return (supabaseServer.from('ichiban_kuji_prizes') as any)
+              .update({ remaining: originalRemaining })
+              .eq('id', prizeId)
+          })
+        )
       }
-      // Delete items and sale
+
       await (supabaseServer.from('sale_items') as any).delete().eq('sale_id', sale.id)
       await (supabaseServer.from('sales') as any).delete().eq('id', sale.id)
       return NextResponse.json(
@@ -930,45 +897,50 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // 6.5. 更新帳戶餘額（僅當已付款時）
+    // 6.5. 更新帳戶餘額（並行查詢帳戶、並行更新）
     if (effectiveIsPaid) {
-      // Determine payments to process
       const paymentsToProcess = draft.payments && draft.payments.length > 0
         ? draft.payments
         : [{ method: draft.payment_method, amount: finalTotal }]
 
-      // Process each payment
-      for (const payment of paymentsToProcess) {
-        // Get account for this payment method
-        const { data: paymentAccount } = await (supabaseServer
-          .from('accounts') as any)
-          .select('id')
-          .eq('payment_method_code', payment.method)
-          .eq('is_active', true)
-          .single()
+      // 並行查詢所有付款方式對應帳戶
+      const paymentAccountResults = await Promise.all(
+        paymentsToProcess.map(payment =>
+          (supabaseServer.from('accounts') as any)
+            .select('id')
+            .eq('payment_method_code', payment.method)
+            .eq('is_active', true)
+            .single()
+        )
+      )
 
-        if (paymentAccount) {
-          const accountUpdate = await updateAccountBalance({
-            supabase: supabaseServer,
-            accountId: paymentAccount.id,
-            paymentMethod: payment.method,
-            amount: payment.amount,
-            direction: 'increase', // 銷售收款 = 現金流入
-            transactionType: 'sale',
-            referenceId: sale.id,
-            referenceNo: saleNo,
-            note: draft.payments && draft.payments.length > 1
-              ? `多元付款 - ${payment.method}: $${payment.amount}`
-              : draft.note
-          })
+      // 並行更新帳戶餘額（各帳戶獨立，無衝突）
+      await Promise.all(
+        paymentsToProcess.map(async (payment, i) => {
+          const paymentAccount = paymentAccountResults[i].data
+          if (paymentAccount) {
+            const accountUpdate = await updateAccountBalance({
+              supabase: supabaseServer,
+              accountId: paymentAccount.id,
+              paymentMethod: payment.method,
+              amount: payment.amount,
+              direction: 'increase',
+              transactionType: 'sale',
+              referenceId: sale.id,
+              referenceNo: saleNo,
+              note: draft.payments && draft.payments.length > 1
+                ? `多元付款 - ${payment.method}: $${payment.amount}`
+                : draft.note
+            })
 
-          if (!accountUpdate.success) {
-            console.error(`[Sales API] 銷售 ${saleNo} 更新帳戶 ${payment.method} 餘額失敗:`, accountUpdate.error)
+            if (!accountUpdate.success) {
+              console.error(`[Sales API] 銷售 ${saleNo} 更新帳戶 ${payment.method} 餘額失敗:`, accountUpdate.error)
+            }
+          } else {
+            console.warn(`[Sales API] 找不到付款方式 ${payment.method} 對應的帳戶`)
           }
-        } else {
-          console.warn(`[Sales API] 找不到付款方式 ${payment.method} 對應的帳戶`)
-        }
-      }
+        })
+      )
     }
 
     // 7. 創建出貨單（支援部分出貨）
@@ -1088,19 +1060,19 @@ export async function POST(request: NextRequest) {
         )
       }
 
-      // 扣庫存（只扣已出貨的品項）
-      for (const { saleItem, draftItem } of deliveredItems) {
-        if (!draftItem.ichiban_kuji_prize_id) {
-          await (supabaseServer
-            .from('inventory_logs') as any)
-            .insert({
-              product_id: draftItem.product_id,
-              ref_type: 'delivery',
-              ref_id: delivery.id,
-              qty_change: -draftItem.quantity,
-              memo: `出貨扣庫存 - ${delivery.delivery_no}`,
-            })
-        }
+      // 批次插入 inventory_logs（一次 insert 取代逐筆）
+      const inventoryLogsToInsert = deliveredItems
+        .filter(({ draftItem }) => !draftItem.ichiban_kuji_prize_id)
+        .map(({ draftItem }) => ({
+          product_id: draftItem.product_id,
+          ref_type: 'delivery',
+          ref_id: delivery.id,
+          qty_change: -draftItem.quantity,
+          memo: `出貨扣庫存 - ${delivery.delivery_no}`,
+        }))
+
+      if (inventoryLogsToInsert.length > 0) {
+        await (supabaseServer.from('inventory_logs') as any).insert(inventoryLogsToInsert)
       }
     }
 
