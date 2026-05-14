@@ -48,6 +48,12 @@ type FinanceData = {
     days61_90: number
     over90: number
   }
+  pointsLiability?: {
+    totalUnredeemedPoints: number
+    estimatedCostPerPoint: number
+    estimatedLiability: number
+    customerCount: number
+  }
 }
 
 const ACCOUNT_TYPE_LABELS = {
@@ -163,6 +169,38 @@ export default function FinanceDashboardPage() {
                 <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">{data.accounts.petty_cash.length} 個帳戶</div>
               </div>
             </div>
+
+            {/* 積分負債估算 */}
+            {data.pointsLiability && data.pointsLiability.totalUnredeemedPoints > 0 && (
+              <div className="mb-6 rounded-lg bg-white dark:bg-gray-800 p-6 shadow">
+                <div className="flex items-center gap-2 mb-4">
+                  <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">積分遞延成本</h2>
+                  <span className="text-xs text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">尚未反映在利潤中</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="rounded-lg border border-purple-200 bg-purple-50 p-4 dark:border-purple-800 dark:bg-purple-900/20">
+                    <div className="mb-1 text-sm font-medium text-purple-800 dark:text-purple-400">全客戶未兌換積分</div>
+                    <div className="text-2xl font-bold text-purple-600">{data.pointsLiability.totalUnredeemedPoints.toLocaleString()} 積分</div>
+                    <div className="mt-1 text-xs text-purple-500 dark:text-purple-400">客戶手上累積、尚未使用</div>
+                  </div>
+                  <div className="rounded-lg border border-orange-200 bg-orange-50 p-4 dark:border-orange-800 dark:bg-orange-900/20">
+                    <div className="mb-1 text-sm font-medium text-orange-800 dark:text-orange-400">每積分估計成本</div>
+                    <div className="text-2xl font-bold text-orange-600">${data.pointsLiability.estimatedCostPerPoint.toFixed(1)}</div>
+                    <div className="mt-1 text-xs text-orange-500 dark:text-orange-400">
+                      依套餐兌換公式計算（含{data.pointsLiability.customerCount}位客戶）
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
+                    <div className="mb-1 text-sm font-medium text-red-800 dark:text-red-400">預估積分負債</div>
+                    <div className="text-2xl font-bold text-red-600">{formatCurrency(data.pointsLiability.estimatedLiability)}</div>
+                    <div className="mt-1 text-xs text-red-500 dark:text-red-400">若客戶全數兌換，需付出的商品成本</div>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-gray-400 dark:text-gray-500">
+                  * 依套餐兌換公式逐客戶計算（30點=$100、50點=$175、100點=$355，未達套餐每點$3.3）。兌換發生時才會從帳戶支出或轉為客戶購物金。
+                </p>
+              </div>
+            )}
 
             {/* 今日現金流 */}
             <div className="mb-6 rounded-lg bg-white dark:bg-gray-800 p-6 shadow">

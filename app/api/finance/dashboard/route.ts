@@ -210,7 +210,7 @@ export async function GET(request: NextRequest) {
     // ========== 新增：庫存總金額 ==========
     const { data: products } = await supabaseServer
       .from('products')
-      .select('stock, avg_cost')
+      .select('stock, avg_cost, points_cost, cost')
       .eq('is_active', true)
 
     const inventoryValue = (products as any[])?.reduce(
@@ -222,6 +222,47 @@ export async function GET(request: NextRequest) {
       (sum, p) => sum + p.stock,
       0
     ) || 0
+
+    // ========== 積分負債估算 ==========
+    // 兌換公式（與 /api/points-redemption 相同）
+    const REDEMPTION_TIERS = [
+      { points: 100, value: 35500 },
+      { points: 50,  value: 17500 },
+      { points: 30,  value: 10000 },
+    ]
+    const REDEMPTION_STANDARD_RATE = 330
+
+    function calcRedemptionValue(pts: number): number {
+      let remaining = pts
+      let total = 0
+      for (const tier of REDEMPTION_TIERS) {
+        if (remaining >= tier.points) {
+          const count = Math.floor(remaining / tier.points)
+          total += count * tier.value
+          remaining -= count * tier.points
+        }
+      }
+      total += remaining * REDEMPTION_STANDARD_RATE
+      return total
+    }
+
+    const { data: customersWithPoints } = await supabaseServer
+      .from('customers')
+      .select('loyalty_points')
+      .gt('loyalty_points', 0)
+
+    const totalUnredeemedPoints = (customersWithPoints as any[])?.reduce(
+      (sum: number, c: any) => sum + (c.loyalty_points || 0), 0
+    ) || 0
+
+    // 按每位客戶個別計算兌換值（套餐優惠是以個人積分為單位，不能合併計算）
+    const estimatedPointsLiability = (customersWithPoints as any[])?.reduce(
+      (sum: number, c: any) => sum + calcRedemptionValue(c.loyalty_points || 0), 0
+    ) || 0
+
+    const estimatedCostPerPoint = totalUnredeemedPoints > 0
+      ? estimatedPointsLiability / totalUnredeemedPoints
+      : 0
 
     // ========== 新增：近7天毛利率趨勢（優化：單次查詢）==========
     const sevenDaysAgo = new Date()
@@ -300,6 +341,12 @@ export async function GET(request: NextRequest) {
         inventory: {
           totalValue: inventoryValue,
           totalQuantity: inventoryCount
+        },
+        pointsLiability: {
+          totalUnredeemedPoints,
+          estimatedCostPerPoint: Math.round(estimatedCostPerPoint * 10) / 10,
+          estimatedLiability: Math.round(estimatedPointsLiability),
+          customerCount: (customersWithPoints as any[])?.length || 0,
         },
         profitTrend,
       },
