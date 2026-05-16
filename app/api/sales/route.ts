@@ -341,7 +341,7 @@ export async function POST(request: NextRequest) {
           customer_code: draft.customer_code || null,
           sale_date: saleDate,
           source: draft.source,
-          payment_method: draft.payment_method,
+          payment_method: primaryPaymentMethod,
           account_id: accountId,
           is_paid: draft.is_paid,
           note: draft.note || null,
