@@ -11,7 +11,18 @@ type CostBreakdownItem = {
   cost: number
   quantity: number
   total_cost: number
-  type: 'regular' | 'points_redemption' | 'store_credit'
+  type: 'regular' | 'points_redemption' | 'store_credit' | 'points_payout'
+}
+
+type PointsRedemptionRecord = {
+  id: string
+  customer_code: string
+  points_used: number
+  redemption_type: 'cash' | 'store_credit'
+  value_amount: number
+  tier_label: string | null
+  note: string | null
+  created_at: string
 }
 
 type DashboardStats = {
@@ -28,6 +39,7 @@ type DashboardStats = {
   totalCost: number
   pointsRedemptionCost: number
   storeCreditCost: number
+  pointsPayoutCost: number
   totalExpenses: number
   grossProfit: number
   netProfit: number
@@ -157,9 +169,21 @@ export default function DashboardPage() {
     }
   }, [reportMode, selectedClosingId, businessDayClosings, dateFrom, dateTo])
 
+  const redemptionsSwrKey = useMemo(() => {
+    if (reportMode === 'by_business_day') {
+      if (!selectedClosingId || businessDayClosings.length === 0) return null
+      const selectedClosing = businessDayClosings.find((c: any) => c.id === selectedClosingId)
+      if (!selectedClosing) return null
+      return `/api/points-redemption?date_from=${selectedClosing.business_date}&date_to=${selectedClosing.business_date}`
+    } else {
+      return `/api/points-redemption?date_from=${dateFrom}&date_to=${dateTo}`
+    }
+  }, [reportMode, selectedClosingId, businessDayClosings, dateFrom, dateTo])
+
   // SWR hooks
   const { data: salesInRange = [], isLoading: salesLoading } = useSWR<any[]>(salesSwrKey)
   const { data: expensesInRange = [], isLoading: expensesLoading } = useSWR<any[]>(expensesSwrKey)
+  const { data: redemptionsInRange = [] } = useSWR<PointsRedemptionRecord[]>(redemptionsSwrKey)
   const { data: extendedData = {} } = useSWR<any>(SWR_KEYS.FINANCE_DASHBOARD)
   const { data: depData } = useSWR<any>(SWR_KEYS.FIXED_ASSETS_SUMMARY)
 
@@ -167,7 +191,14 @@ export default function DashboardPage() {
 
   // 所有統計計算移到 useMemo
   const stats = useMemo<DashboardStats>(() => {
-    const confirmedSales = salesInRange.filter((s: any) => s.status === 'confirmed')
+    // 同時包含 store_credit 訂單：整單轉購物金後 status='store_credit'，
+    // 商品成本仍是真實成本，不能從報表消失（revenue=0 不影響，因為 price=0）
+    const confirmedSales = salesInRange.filter((s: any) =>
+      s.status === 'confirmed' || s.status === 'store_credit'
+    )
+
+    // 積分兌換支出（客戶把積分換現金或購物金的成本）
+    const pointsPayoutCost = redemptionsInRange.reduce((sum, r) => sum + r.value_amount, 0)
 
     // Gross Sales (交易額/原始銷售額)
     const grossSales = confirmedSales.reduce((sum: number, s: any) => {
@@ -270,10 +301,19 @@ export default function DashboardPage() {
         total_cost: item.totalCost,
         type: 'store_credit' as const,
       })),
+      // 積分兌換支出（客戶把積分換現金或購物金）
+      ...redemptionsInRange.map(r => ({
+        product_name: `${r.customer_code}（${r.redemption_type === 'cash' ? '換現金' : '換購物金'} ${r.points_used}點${r.tier_label ? ' ' + r.tier_label : ''}）`,
+        cost: 0,
+        quantity: r.points_used,
+        total_cost: r.value_amount,
+        type: 'points_payout' as const,
+      })),
     ]
 
     const totalExpenses = expensesInRange.reduce((sum: number, e: any) => sum + e.amount, 0)
-    const grossProfit = grossSales - totalCost
+    const totalCostWithPayout = totalCost + pointsPayoutCost
+    const grossProfit = grossSales - totalCostWithPayout
     const netProfit = grossProfit - totalExpenses
 
     // AR/AP 數據
@@ -303,9 +343,10 @@ export default function DashboardPage() {
       uncollected,
       todaySales: grossSales,
       todayOrders: salesInRange.length,
-      totalCost,
+      totalCost: totalCostWithPayout,
       pointsRedemptionCost,
       storeCreditCost,
+      pointsPayoutCost,
       totalExpenses,
       grossProfit,
       netProfit,
@@ -321,7 +362,7 @@ export default function DashboardPage() {
       profitTrend: extendedData.profitTrend,
       depreciation,
     }
-  }, [salesInRange, expensesInRange, extendedData, depData])
+  }, [salesInRange, expensesInRange, redemptionsInRange, extendedData, depData])
 
   if (loading) {
     return (
@@ -516,14 +557,17 @@ export default function DashboardPage() {
             <div className="mt-1 text-sm text-gray-900 dark:text-gray-100">
               毛利率: {stats.grossSales > 0 ? ((stats.grossProfit / stats.grossSales) * 100).toFixed(1) : 0}%
             </div>
-            {(stats.pointsRedemptionCost > 0 || stats.storeCreditCost > 0) && (
+            {(stats.pointsRedemptionCost > 0 || stats.storeCreditCost > 0 || stats.pointsPayoutCost > 0) && (
               <div className="mt-2 space-y-0.5 border-t pt-2 text-xs text-gray-500 dark:text-gray-400">
-                <div>商品成本: {formatCurrency(stats.totalCost - stats.pointsRedemptionCost - stats.storeCreditCost)}</div>
+                <div>商品成本: {formatCurrency(stats.totalCost - stats.pointsRedemptionCost - stats.storeCreditCost - stats.pointsPayoutCost)}</div>
                 {stats.pointsRedemptionCost > 0 && (
-                  <div className="text-yellow-600 dark:text-yellow-400">🎫 積分兌換: {formatCurrency(stats.pointsRedemptionCost)}</div>
+                  <div className="text-yellow-600 dark:text-yellow-400">🎫 積分換商品: {formatCurrency(stats.pointsRedemptionCost)}</div>
                 )}
                 {stats.storeCreditCost > 0 && (
                   <div className="text-purple-600 dark:text-purple-400">💰 轉購物金: {formatCurrency(stats.storeCreditCost)}</div>
+                )}
+                {stats.pointsPayoutCost > 0 && (
+                  <div className="text-red-600 dark:text-red-400">🎁 積分兌換支出: {formatCurrency(stats.pointsPayoutCost)}</div>
                 )}
               </div>
             )}
@@ -614,15 +658,16 @@ export default function DashboardPage() {
           const regularItems = sortItems(stats.costBreakdown!.filter(i => i.type === 'regular'))
           const pointsItems = sortItems(stats.costBreakdown!.filter(i => i.type === 'points_redemption'))
           const scItems = sortItems(stats.costBreakdown!.filter(i => i.type === 'store_credit'))
+          const payoutItems = stats.costBreakdown!.filter(i => i.type === 'points_payout')
           const regularSubtotal = regularItems.reduce((s, i) => s + i.total_cost, 0)
 
-          const ItemRows = ({ items, isStoreCredit = false }: { items: CostBreakdownItem[]; isStoreCredit?: boolean }) => (
+          const ItemRows = ({ items, hideUnitCost = false }: { items: CostBreakdownItem[]; hideUnitCost?: boolean }) => (
             <>
               {items.map((item, index) => (
                 <tr key={index} className="hover:bg-gray-50 dark:hover:bg-gray-750 border-b border-gray-100 dark:border-gray-700">
                   <td className="px-4 py-2.5 text-sm text-gray-800 dark:text-gray-200">{item.product_name}</td>
                   <td className="px-4 py-2.5 text-right text-sm text-gray-700 dark:text-gray-300">
-                    {isStoreCredit ? <span className="text-gray-400">-</span> : formatCurrency(item.cost)}
+                    {hideUnitCost ? <span className="text-gray-400">-</span> : formatCurrency(item.cost)}
                   </td>
                   <td className="px-4 py-2.5 text-right text-sm text-gray-700 dark:text-gray-300">{item.quantity}</td>
                   <td className="px-4 py-2.5 text-right text-sm font-medium text-gray-900 dark:text-gray-100">{formatCurrency(item.total_cost)}</td>
@@ -638,8 +683,9 @@ export default function DashboardPage() {
                   <span className="text-xl font-semibold text-gray-900 dark:text-gray-100">期間成本明細</span>
                   <span className="ml-3 text-sm text-gray-500 dark:text-gray-400">
                     {regularItems.length > 0 && `商品 ${regularItems.length} 項`}
-                    {pointsItems.length > 0 && <span className="ml-2 text-yellow-600 dark:text-yellow-400">· 積分兌換 {pointsItems.length} 項</span>}
+                    {pointsItems.length > 0 && <span className="ml-2 text-yellow-600 dark:text-yellow-400">· 積分換商品 {pointsItems.length} 項</span>}
                     {scItems.length > 0 && <span className="ml-2 text-purple-600 dark:text-purple-400">· 轉購物金 {scItems.length} 項</span>}
+                    {payoutItems.length > 0 && <span className="ml-2 text-red-600 dark:text-red-400">· 積分兌換支出 {payoutItems.length} 筆</span>}
                   </span>
                 </div>
                 <span className="text-lg font-bold text-orange-600">{formatCurrency(stats.totalCost)}</span>
@@ -718,10 +764,29 @@ export default function DashboardPage() {
                             {scItems.length} 項
                           </td>
                         </tr>
-                        <ItemRows items={scItems} isStoreCredit />
+                        <ItemRows items={scItems} hideUnitCost />
                         <tr className="bg-purple-50 dark:bg-purple-900/10 border-t border-purple-200 dark:border-purple-800">
                           <td colSpan={3} className="px-4 py-2 text-right text-xs font-semibold text-purple-600 dark:text-purple-400">小計</td>
                           <td className="px-4 py-2 text-right text-sm font-bold text-purple-700 dark:text-purple-400">{formatCurrency(stats.storeCreditCost)}</td>
+                        </tr>
+                      </>
+                    )}
+
+                    {/* ── 積分兌換支出（換現金 / 換購物金）── */}
+                    {payoutItems.length > 0 && (
+                      <>
+                        <tr className="bg-red-100 dark:bg-red-900/30">
+                          <td colSpan={3} className="px-4 py-2 text-xs font-bold text-red-700 dark:text-red-400 uppercase tracking-wide">
+                            🎁 積分兌換支出（換現金 / 換購物金）
+                          </td>
+                          <td className="px-4 py-2 text-right text-xs font-bold text-red-700 dark:text-red-400">
+                            {payoutItems.length} 筆
+                          </td>
+                        </tr>
+                        <ItemRows items={payoutItems} hideUnitCost />
+                        <tr className="bg-red-50 dark:bg-red-900/10 border-t border-red-200 dark:border-red-800">
+                          <td colSpan={3} className="px-4 py-2 text-right text-xs font-semibold text-red-600 dark:text-red-400">小計</td>
+                          <td className="px-4 py-2 text-right text-sm font-bold text-red-700 dark:text-red-400">{formatCurrency(stats.pointsPayoutCost)}</td>
                         </tr>
                       </>
                     )}

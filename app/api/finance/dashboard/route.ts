@@ -274,7 +274,7 @@ export async function GET(request: NextRequest) {
       .select('total, subtotal, sale_date, sale_items(cost, quantity, price, store_credit_qty, store_credit_amount)')
       .gte('sale_date', sevenDaysAgoStr)
       .lte('sale_date', today + 'T23:59:59')
-      .eq('status', 'confirmed')
+      .in('status', ['confirmed', 'store_credit'])
 
     // 在 JavaScript 中分組計算每日毛利率
     const dailyStats: Record<string, { revenue: number; cost: number }> = {}

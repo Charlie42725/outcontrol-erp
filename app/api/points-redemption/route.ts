@@ -33,9 +33,29 @@ function calcRedemptionValue(points: number): { value: number; breakdown: string
   return { value: total, breakdown: parts.join(' + ') }
 }
 
-// GET /api/points-redemption?points=N  — 預覽兌換金額，不改資料
+// GET /api/points-redemption?points=N        — 預覽兌換金額，不改資料
+// GET /api/points-redemption?date_from=&date_to= — 列出期間兌換記錄
 export async function GET(request: NextRequest) {
-  const points = parseInt(request.nextUrl.searchParams.get('points') || '0')
+  const params = request.nextUrl.searchParams
+  const dateFrom = params.get('date_from')
+  const dateTo = params.get('date_to')
+
+  // 列表模式
+  if (dateFrom || dateTo) {
+    let query = (supabaseServer.from('points_redemptions') as any)
+      .select('id, customer_code, points_used, redemption_type, value_amount, tier_label, account_id, note, created_at')
+      .order('created_at', { ascending: false })
+
+    if (dateFrom) query = query.gte('created_at', dateFrom + 'T00:00:00+08:00')
+    if (dateTo)   query = query.lte('created_at', dateTo + 'T23:59:59+08:00')
+
+    const { data, error } = await query
+    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
+    return NextResponse.json({ ok: true, data: data || [] })
+  }
+
+  // 預覽模式
+  const points = parseInt(params.get('points') || '0')
   if (!points || points <= 0) {
     return NextResponse.json({ ok: false, error: '請提供有效積分數量' }, { status: 400 })
   }
