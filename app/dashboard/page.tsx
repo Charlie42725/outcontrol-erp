@@ -6,6 +6,14 @@ import Link from 'next/link'
 import { formatCurrency } from '@/lib/utils'
 import { SWR_KEYS } from '@/lib/swr/keys'
 
+type CostBreakdownItem = {
+  product_name: string
+  cost: number
+  quantity: number
+  total_cost: number
+  type: 'regular' | 'points_redemption' | 'store_credit'
+}
+
 type DashboardStats = {
   // 營收口徑
   grossSales: number // 交易額 (Gross Sales)
@@ -18,6 +26,8 @@ type DashboardStats = {
   todaySales: number // = grossSales，將被棄用
   todayOrders: number
   totalCost: number
+  pointsRedemptionCost: number
+  storeCreditCost: number
   totalExpenses: number
   grossProfit: number
   netProfit: number
@@ -25,12 +35,7 @@ type DashboardStats = {
   totalAP: number
   overdueAR: number
   overdueAP: number
-  costBreakdown?: Array<{
-    product_name: string
-    cost: number
-    quantity: number
-    total_cost: number
-  }>
+  costBreakdown?: CostBreakdownItem[]
   // 新增欄位
   arAging?: {
     current: number
@@ -181,45 +186,91 @@ export default function DashboardPage() {
       .reduce((sum: number, s: any) => sum + s.total, 0)
     const uncollected = amountDue - actualCollected
 
-    // Calculate total cost（追蹤實際總成本）
-    const costBreakdownMap = new Map<string, { unitCost: number; totalCost: number; quantity: number; name: string }>()
+    // Calculate total cost（分類追蹤：一般商品、積分兌換、轉購物金）
+    const regularBreakdownMap = new Map<string, { unitCost: number; totalCost: number; quantity: number; name: string }>()
+    const pointsBreakdownMap = new Map<string, { unitCost: number; totalCost: number; quantity: number; name: string }>()
+    const storeCreditBreakdownMap = new Map<string, { totalCost: number; quantity: number; name: string }>()
+    let pointsRedemptionCost = 0
+    let storeCreditCost = 0
+
     const totalCost = confirmedSales.reduce((sum: number, s: any) => {
       const saleCost = (s.sale_items || []).reduce(
         (itemSum: number, item: any) => {
           const effectiveQty = item.quantity - (item.store_credit_qty || 0)
           const unitCost = item.cost || 0
           const itemCost = unitCost * effectiveQty
+          const isPointsRedemption = !!item.is_points_redemption
+
           if (effectiveQty > 0) {
             const key = item.product_id || item.snapshot_name || 'unknown'
-            if (costBreakdownMap.has(key)) {
-              const existing = costBreakdownMap.get(key)!
+            const targetMap = isPointsRedemption ? pointsBreakdownMap : regularBreakdownMap
+            if (targetMap.has(key)) {
+              const existing = targetMap.get(key)!
               existing.quantity += effectiveQty
               existing.totalCost += itemCost
               if (existing.unitCost !== unitCost && unitCost > 0) {
                 existing.unitCost = existing.totalCost / existing.quantity
               }
             } else {
-              costBreakdownMap.set(key, {
-                unitCost: unitCost,
+              targetMap.set(key, {
+                unitCost,
                 totalCost: itemCost,
                 quantity: effectiveQty,
-                name: item.snapshot_name || '未知商品'
+                name: item.snapshot_name || '未知商品',
+              })
+            }
+            if (isPointsRedemption) pointsRedemptionCost += itemCost
+          }
+
+          // 轉購物金成本
+          const scAmount = item.store_credit_amount || 0
+          if (scAmount > 0) {
+            storeCreditCost += scAmount
+            const scKey = item.product_id || item.snapshot_name || 'unknown'
+            const scQty = item.store_credit_qty || 0
+            if (storeCreditBreakdownMap.has(scKey)) {
+              const existing = storeCreditBreakdownMap.get(scKey)!
+              existing.totalCost += scAmount
+              existing.quantity += scQty
+            } else {
+              storeCreditBreakdownMap.set(scKey, {
+                totalCost: scAmount,
+                quantity: scQty,
+                name: item.snapshot_name || '未知商品',
               })
             }
           }
-          return itemSum + itemCost + (item.store_credit_amount || 0)
+
+          return itemSum + itemCost + scAmount
         },
         0
       )
       return sum + saleCost
     }, 0)
 
-    const costBreakdown = Array.from(costBreakdownMap.values()).map(item => ({
-      product_name: item.name,
-      cost: item.unitCost,
-      quantity: item.quantity,
-      total_cost: item.totalCost
-    }))
+    const costBreakdown: CostBreakdownItem[] = [
+      ...Array.from(regularBreakdownMap.values()).map(item => ({
+        product_name: item.name,
+        cost: item.unitCost,
+        quantity: item.quantity,
+        total_cost: item.totalCost,
+        type: 'regular' as const,
+      })),
+      ...Array.from(pointsBreakdownMap.values()).map(item => ({
+        product_name: item.name,
+        cost: item.unitCost,
+        quantity: item.quantity,
+        total_cost: item.totalCost,
+        type: 'points_redemption' as const,
+      })),
+      ...Array.from(storeCreditBreakdownMap.values()).map(item => ({
+        product_name: item.name,
+        cost: item.quantity > 0 ? item.totalCost / item.quantity : 0,
+        quantity: item.quantity,
+        total_cost: item.totalCost,
+        type: 'store_credit' as const,
+      })),
+    ]
 
     const totalExpenses = expensesInRange.reduce((sum: number, e: any) => sum + e.amount, 0)
     const grossProfit = grossSales - totalCost
@@ -253,6 +304,8 @@ export default function DashboardPage() {
       todaySales: grossSales,
       todayOrders: salesInRange.length,
       totalCost,
+      pointsRedemptionCost,
+      storeCreditCost,
       totalExpenses,
       grossProfit,
       netProfit,
@@ -463,6 +516,17 @@ export default function DashboardPage() {
             <div className="mt-1 text-sm text-gray-900 dark:text-gray-100">
               毛利率: {stats.grossSales > 0 ? ((stats.grossProfit / stats.grossSales) * 100).toFixed(1) : 0}%
             </div>
+            {(stats.pointsRedemptionCost > 0 || stats.storeCreditCost > 0) && (
+              <div className="mt-2 space-y-0.5 border-t pt-2 text-xs text-gray-500 dark:text-gray-400">
+                <div>商品成本: {formatCurrency(stats.totalCost - stats.pointsRedemptionCost - stats.storeCreditCost)}</div>
+                {stats.pointsRedemptionCost > 0 && (
+                  <div className="text-yellow-600 dark:text-yellow-400">🎫 積分兌換: {formatCurrency(stats.pointsRedemptionCost)}</div>
+                )}
+                {stats.storeCreditCost > 0 && (
+                  <div className="text-purple-600 dark:text-purple-400">💰 轉購物金: {formatCurrency(stats.storeCreditCost)}</div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="rounded-lg bg-white dark:bg-gray-800 p-6 shadow">

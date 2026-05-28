@@ -383,6 +383,33 @@ export async function PUT(
 
     console.log(`[Ichiban Kuji PUT ${id}] Summary: updated ${updatedCount}, inserted ${insertedCount}, deleted ${deletedCount}`)
 
+    // 官方套：同步更新 AP 金額
+    if (isOfficial) {
+      const { data: ap } = await (supabaseServer
+        .from('partner_accounts') as any)
+        .select('id, received_paid')
+        .eq('ref_type', 'ichiban_kuji')
+        .eq('ref_id', id)
+        .single()
+
+      if (ap) {
+        const receivedPaid = ap.received_paid || 0
+        const newBalance = totalCost - receivedPaid
+        const newStatus = receivedPaid >= totalCost ? 'paid' : receivedPaid > 0 ? 'partial' : 'unpaid'
+
+        await (supabaseServer
+          .from('partner_accounts') as any)
+          .update({
+            amount: totalCost,
+            balance: newBalance,
+            status: newStatus,
+          })
+          .eq('id', ap.id)
+
+        console.log(`[Ichiban Kuji PUT ${id}] Updated AP: amount=${totalCost}, balance=${newBalance}, status=${newStatus}`)
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       data: {
