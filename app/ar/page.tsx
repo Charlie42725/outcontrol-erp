@@ -379,13 +379,15 @@ export default function ARPageV2() {
     setError('')
 
     try {
-      // 按比例分配金額
-      let remaining = amount
-      const allocations = Array.from(selectedAccounts).map((accountId, index, arr) => {
-        const account = customerGroups
-          .flatMap(g => g.accounts)
-          .find(a => a.id === accountId)!
+      // 按 created_at 升冪排序（最舊的帳款先收）
+      const allAccounts = customerGroups.flatMap(g => g.accounts)
+      const sortedSelected = Array.from(selectedAccounts)
+        .map(id => allAccounts.find(a => a.id === id)!)
+        .filter(Boolean)
+        .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
 
+      let remaining = amount
+      const allocations = sortedSelected.map((account, index, arr) => {
         const isLast = index === arr.length - 1
         const allocatedAmount = isLast
           ? remaining
@@ -394,7 +396,7 @@ export default function ARPageV2() {
         remaining -= allocatedAmount
 
         return {
-          partner_account_id: accountId,
+          partner_account_id: account.id,
           amount: allocatedAmount
         }
       }).filter(a => a.amount > 0)

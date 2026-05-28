@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import useSWR from 'swr'
 import Link from 'next/link'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -106,6 +106,15 @@ export default function PurchasesPage() {
   const [deleting, setDeleting] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(20)
+
+  useEffect(() => {
+    setGroupByVendor(localStorage.getItem('purchases_groupByVendor') === 'true')
+    setShowUnreceivedOnly(localStorage.getItem('purchases_showUnreceivedOnly') === 'true')
+    try {
+      const saved = sessionStorage.getItem('purchases_expandedVendors')
+      if (saved) setExpandedVendors(new Set(JSON.parse(saved)))
+    } catch {}
+  }, [])
 
   // Auth
   const { data: authData, isLoading: authLoading } = useSWR<{ role: 'admin' | 'staff' }>(SWR_KEYS.AUTH_ME)
@@ -224,6 +233,7 @@ export default function PurchasesPage() {
       newExpanded.add(vendorCode)
     }
     setExpandedVendors(newExpanded)
+    sessionStorage.setItem('purchases_expandedVendors', JSON.stringify([...newExpanded]))
   }
 
   const displayedPurchases = useMemo(() => {
@@ -491,6 +501,7 @@ export default function PurchasesPage() {
                   checked={groupByVendor}
                   onChange={(e) => {
                     setGroupByVendor(e.target.checked)
+                    localStorage.setItem('purchases_groupByVendor', String(e.target.checked))
                     setCurrentPage(1)
                   }}
                   className="h-5 w-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -503,6 +514,7 @@ export default function PurchasesPage() {
                   checked={showUnreceivedOnly}
                   onChange={(e) => {
                     setShowUnreceivedOnly(e.target.checked)
+                    localStorage.setItem('purchases_showUnreceivedOnly', String(e.target.checked))
                     setCurrentPage(1)
                   }}
                   className="h-5 w-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"

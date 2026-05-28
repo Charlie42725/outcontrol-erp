@@ -124,7 +124,7 @@ export async function GET(request: NextRequest) {
       .eq('partner_type', 'customer')
       .eq('direction', 'AR')
       .in('partner_code', pagedPartnerCodes)
-      .order('created_at', { ascending: false })
+      .order('created_at', { ascending: true })
 
     if (status) {
       query = query.eq('status', status)
