@@ -592,12 +592,14 @@ export default function DashboardPage() {
 
 
 
-        {/* Cost Breakdown - Collapsible */}
+        {/* Cost Breakdown - Categorized */}
         {stats.costBreakdown && stats.costBreakdown.length > 0 && (() => {
-          const sorted = [...stats.costBreakdown].sort((a, b) => {
-            const v = costSort.key === 'product_name'
-              ? a.product_name.localeCompare(b.product_name, 'zh-TW')
-              : (a[costSort.key] as number) - (b[costSort.key] as number)
+          const sortItems = (items: CostBreakdownItem[]) => [...items].sort((a, b) => {
+            if (costSort.key === 'product_name') {
+              const v = a.product_name.localeCompare(b.product_name, 'zh-TW')
+              return costSort.dir === 'asc' ? v : -v
+            }
+            const v = (a[costSort.key] as number) - (b[costSort.key] as number)
             return costSort.dir === 'asc' ? v : -v
           })
           const toggleSort = (key: typeof costSort.key) => {
@@ -608,55 +610,127 @@ export default function DashboardPage() {
               {costSort.key === col ? (costSort.dir === 'asc' ? '▲' : '▼') : <span className="opacity-30">▼</span>}
             </span>
           )
+
+          const regularItems = sortItems(stats.costBreakdown!.filter(i => i.type === 'regular'))
+          const pointsItems = sortItems(stats.costBreakdown!.filter(i => i.type === 'points_redemption'))
+          const scItems = sortItems(stats.costBreakdown!.filter(i => i.type === 'store_credit'))
+          const regularSubtotal = regularItems.reduce((s, i) => s + i.total_cost, 0)
+
+          const ItemRows = ({ items, isStoreCredit = false }: { items: CostBreakdownItem[]; isStoreCredit?: boolean }) => (
+            <>
+              {items.map((item, index) => (
+                <tr key={index} className="hover:bg-gray-50 dark:hover:bg-gray-750 border-b border-gray-100 dark:border-gray-700">
+                  <td className="px-4 py-2.5 text-sm text-gray-800 dark:text-gray-200">{item.product_name}</td>
+                  <td className="px-4 py-2.5 text-right text-sm text-gray-700 dark:text-gray-300">
+                    {isStoreCredit ? <span className="text-gray-400">-</span> : formatCurrency(item.cost)}
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-sm text-gray-700 dark:text-gray-300">{item.quantity}</td>
+                  <td className="px-4 py-2.5 text-right text-sm font-medium text-gray-900 dark:text-gray-100">{formatCurrency(item.total_cost)}</td>
+                </tr>
+              ))}
+            </>
+          )
+
           return (
             <details className="mb-6 rounded-lg bg-white dark:bg-gray-800 shadow">
-              <summary className="p-6 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg">
-                <span className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-                  期間成本明細 ({stats.costBreakdown.length} 項, 合計 {formatCurrency(stats.totalCost)})
-                </span>
+              <summary className="p-6 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg list-none flex items-center justify-between">
+                <div>
+                  <span className="text-xl font-semibold text-gray-900 dark:text-gray-100">期間成本明細</span>
+                  <span className="ml-3 text-sm text-gray-500 dark:text-gray-400">
+                    {regularItems.length > 0 && `商品 ${regularItems.length} 項`}
+                    {pointsItems.length > 0 && <span className="ml-2 text-yellow-600 dark:text-yellow-400">· 積分兌換 {pointsItems.length} 項</span>}
+                    {scItems.length > 0 && <span className="ml-2 text-purple-600 dark:text-purple-400">· 轉購物金 {scItems.length} 項</span>}
+                  </span>
+                </div>
+                <span className="text-lg font-bold text-orange-600">{formatCurrency(stats.totalCost)}</span>
               </summary>
-              <div className="px-6 pb-6 overflow-x-auto">
-                <table className="w-full">
-                  <thead className="border-b bg-gray-50 dark:bg-gray-900">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => toggleSort('product_name')}>
-                        商品名稱<SortIcon col="product_name" />
-                      </th>
-                      <th className="px-4 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => toggleSort('cost')}>
-                        單位成本<SortIcon col="cost" />
-                      </th>
-                      <th className="px-4 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => toggleSort('quantity')}>
-                        銷售數量<SortIcon col="quantity" />
-                      </th>
-                      <th className="px-4 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => toggleSort('total_cost')}>
-                        總成本<SortIcon col="total_cost" />
-                      </th>
+
+              <div className="px-6 pb-6 space-y-4 overflow-x-auto">
+                {/* 排序控制列 */}
+                <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 border-b pb-2">
+                  <span className="mr-1">排序：</span>
+                  {(['product_name', 'cost', 'quantity', 'total_cost'] as const).map(key => (
+                    <button key={key} onClick={() => toggleSort(key)}
+                      className={`px-2 py-1 rounded ${costSort.key === key ? 'bg-gray-200 dark:bg-gray-600 font-semibold' : 'hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
+                      {{ product_name: '名稱', cost: '單價', quantity: '數量', total_cost: '總成本' }[key]}
+                      <SortIcon col={key} />
+                    </button>
+                  ))}
+                </div>
+
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-xs text-gray-500 dark:text-gray-400">
+                      <th className="px-4 pb-1 text-left font-medium">商品名稱</th>
+                      <th className="px-4 pb-1 text-right font-medium">單位成本</th>
+                      <th className="px-4 pb-1 text-right font-medium">數量</th>
+                      <th className="px-4 pb-1 text-right font-medium">總成本</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                    {sorted.map((item, index) => (
-                      <tr key={index} className="hover:bg-gray-50 dark:hover:bg-gray-700">
-                        <td className="px-4 py-3 text-sm text-gray-900 dark:text-gray-100">{item.product_name}</td>
-                        <td className="px-4 py-3 text-right text-sm text-gray-900 dark:text-gray-100">
-                          {formatCurrency(item.cost)}
-                        </td>
-                        <td className="px-4 py-3 text-right text-sm text-gray-900 dark:text-gray-100">
-                          {item.quantity}
-                        </td>
-                        <td className="px-4 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100">
-                          {formatCurrency(item.total_cost)}
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody>
+
+                    {/* ── 一般商品銷售成本 ── */}
+                    {regularItems.length > 0 && (
+                      <>
+                        <tr className="bg-gray-100 dark:bg-gray-700">
+                          <td colSpan={3} className="px-4 py-2 text-xs font-bold text-gray-600 dark:text-gray-300 uppercase tracking-wide">
+                            商品銷售成本
+                          </td>
+                          <td className="px-4 py-2 text-right text-xs font-bold text-gray-600 dark:text-gray-300">
+                            {regularItems.length} 項
+                          </td>
+                        </tr>
+                        <ItemRows items={regularItems} />
+                        <tr className="bg-gray-50 dark:bg-gray-750 border-t border-gray-200 dark:border-gray-600">
+                          <td colSpan={3} className="px-4 py-2 text-right text-xs font-semibold text-gray-500 dark:text-gray-400">小計</td>
+                          <td className="px-4 py-2 text-right text-sm font-bold text-gray-700 dark:text-gray-300">{formatCurrency(regularSubtotal)}</td>
+                        </tr>
+                      </>
+                    )}
+
+                    {/* ── 積分兌換成本 ── */}
+                    {pointsItems.length > 0 && (
+                      <>
+                        <tr className="bg-yellow-100 dark:bg-yellow-900/30">
+                          <td colSpan={3} className="px-4 py-2 text-xs font-bold text-yellow-700 dark:text-yellow-400 uppercase tracking-wide">
+                            🎫 積分兌換成本
+                          </td>
+                          <td className="px-4 py-2 text-right text-xs font-bold text-yellow-700 dark:text-yellow-400">
+                            {pointsItems.length} 項
+                          </td>
+                        </tr>
+                        <ItemRows items={pointsItems} />
+                        <tr className="bg-yellow-50 dark:bg-yellow-900/10 border-t border-yellow-200 dark:border-yellow-800">
+                          <td colSpan={3} className="px-4 py-2 text-right text-xs font-semibold text-yellow-600 dark:text-yellow-400">小計</td>
+                          <td className="px-4 py-2 text-right text-sm font-bold text-yellow-700 dark:text-yellow-400">{formatCurrency(stats.pointsRedemptionCost)}</td>
+                        </tr>
+                      </>
+                    )}
+
+                    {/* ── 轉購物金成本 ── */}
+                    {scItems.length > 0 && (
+                      <>
+                        <tr className="bg-purple-100 dark:bg-purple-900/30">
+                          <td colSpan={3} className="px-4 py-2 text-xs font-bold text-purple-700 dark:text-purple-400 uppercase tracking-wide">
+                            💰 轉購物金成本
+                          </td>
+                          <td className="px-4 py-2 text-right text-xs font-bold text-purple-700 dark:text-purple-400">
+                            {scItems.length} 項
+                          </td>
+                        </tr>
+                        <ItemRows items={scItems} isStoreCredit />
+                        <tr className="bg-purple-50 dark:bg-purple-900/10 border-t border-purple-200 dark:border-purple-800">
+                          <td colSpan={3} className="px-4 py-2 text-right text-xs font-semibold text-purple-600 dark:text-purple-400">小計</td>
+                          <td className="px-4 py-2 text-right text-sm font-bold text-purple-700 dark:text-purple-400">{formatCurrency(stats.storeCreditCost)}</td>
+                        </tr>
+                      </>
+                    )}
+
                   </tbody>
-                  <tfoot className="border-t bg-gray-50 dark:bg-gray-900">
-                    <tr>
-                      <td colSpan={3} className="px-4 py-3 text-right text-sm font-semibold text-gray-900 dark:text-gray-100">
-                        總計:
-                      </td>
-                      <td className="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">
-                        {formatCurrency(stats.totalCost)}
-                      </td>
+                  <tfoot>
+                    <tr className="border-t-2 border-gray-300 dark:border-gray-500">
+                      <td colSpan={3} className="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">合計</td>
+                      <td className="px-4 py-3 text-right text-base font-bold text-orange-600">{formatCurrency(stats.totalCost)}</td>
                     </tr>
                   </tfoot>
                 </table>
