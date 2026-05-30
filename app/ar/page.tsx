@@ -207,7 +207,10 @@ export default function ARPageV2() {
       })
 
       const sortedGroups = Object.values(groups).sort((a, b) => {
-        // 按單號排序，新的在前面
+        // 未收/部分在前，已收清在後；同狀態按單號降冪
+        const aUnpaid = a.unpaid_count > 0 ? 1 : 0
+        const bUnpaid = b.unpaid_count > 0 ? 1 : 0
+        if (bUnpaid !== aUnpaid) return bUnpaid - aUnpaid
         return b.partner_code.localeCompare(a.partner_code)
       })
 
@@ -245,7 +248,15 @@ export default function ARPageV2() {
         }
       })
 
-      // 轉換為陣列並按金額降冪排序
+      // 群組內帳款：未收/部分在前，已收清在後（同狀態保持 created_at 順序）
+      const statusOrder: Record<string, number> = { unpaid: 0, partial: 1, paid: 2 }
+      Object.values(groups).forEach(group => {
+        group.accounts.sort((a, b) =>
+          (statusOrder[a.status] ?? 0) - (statusOrder[b.status] ?? 0)
+        )
+      })
+
+      // 轉換為陣列並按金額降冪排序（未收金額 > 0 的客戶自然排在前面）
       const sortedGroups = Object.values(groups).sort((a, b) => b.total_balance - a.total_balance)
 
       // 應用篩選

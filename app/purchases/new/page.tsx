@@ -143,11 +143,15 @@ export default function NewPurchasePage() {
   }
 
   const addItem = (product: Product) => {
-    console.log('Adding product:', product) // Debug log
     const existing = items.find((item) => item.product_id === product.id)
     if (existing) {
-      setError('商品已在清單中')
-      setTimeout(() => setError(''), 3000)
+      setItems(items.map((item) =>
+        item.product_id === product.id
+          ? { ...item, quantity: item.quantity + 1, subtotal: undefined }
+          : item
+      ))
+      setSearchKeyword('')
+      setSearchResults([])
       return
     }
 
@@ -163,7 +167,6 @@ export default function NewPurchasePage() {
     setSearchKeyword('')
     setSearchResults([])
     setError('')
-    console.log('Product added successfully') // Debug log
   }
 
   // 相機掃描結果處理

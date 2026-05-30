@@ -1847,6 +1847,14 @@ export default function POSPage() {
                 })
               })()}
 
+              {/* 商品件數與小計 */}
+              {cart.length > 0 && (
+                <div className="flex justify-between text-sm mb-2">
+                  <span className="text-slate-400">共 {cart.reduce((sum, item) => sum + item.quantity, 0)} 件商品</span>
+                  {(discountAmount > 0 || storeCreditUsed > 0) && <span className="text-slate-400">{formatCurrency(subtotal)}</span>}
+                </div>
+              )}
+
               {/* 折扣/購物金資訊（有時才顯示） */}
               {(discountAmount > 0 || storeCreditUsed > 0) && (
                 <div className="mb-3 text-sm space-y-1">

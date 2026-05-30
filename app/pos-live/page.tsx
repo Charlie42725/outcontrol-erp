@@ -1910,7 +1910,7 @@ export default function POSPage() {
               })()}
 
               <div className="flex justify-between items-center mb-2">
-                <span className="text-slate-400">小計</span>
+                <span className="text-slate-400">小計 <span className="text-sm font-normal">（共 {cart.reduce((sum, item) => sum + item.quantity, 0)} 件）</span></span>
                 <span className="text-xl font-bold text-white">{formatCurrency(subtotal)}</span>
               </div>
               {discountAmount > 0 && (
