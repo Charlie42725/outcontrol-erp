@@ -1,6 +1,6 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 import useSWR from 'swr'
 import { SWR_KEYS } from '@/lib/swr/keys'
 import { formatCurrency } from '@/lib/utils'
@@ -60,6 +60,195 @@ const ACCOUNT_TYPE_LABELS = {
   cash: '現金',
   bank: '銀行',
   petty_cash: '零用金',
+}
+
+type MonthlyExpensesData = {
+  month: string
+  dateFrom: string
+  dateTo: string
+  summary: {
+    expenses: number
+    vendorPayments: number
+    cashPurchases: number
+    total: number
+  }
+  expensesBreakdown: { category: string; amount: number }[]
+  vendorPaymentsBreakdown: { vendor_code: string; vendor_name: string; amount: number; count: number }[]
+  cashPurchasesBreakdown: { vendor_code: string; vendor_name: string; amount: number; count: number }[]
+}
+
+function MonthlyExpensesSection() {
+  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }))
+  const [selectedMonth, setSelectedMonth] = useState(
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  )
+
+  const { data, isLoading } = useSWR<{ ok: boolean; data: MonthlyExpensesData }>(
+    `/api/finance/monthly-expenses?month=${selectedMonth}`
+  )
+
+  const d = data?.data
+
+  function prevMonth() {
+    const [y, m] = selectedMonth.split('-').map(Number)
+    const prev = new Date(y, m - 2, 1)
+    setSelectedMonth(`${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`)
+  }
+  function nextMonth() {
+    const [y, m] = selectedMonth.split('-').map(Number)
+    const next = new Date(y, m, 1)
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    const nextStr = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`
+    if (nextStr <= currentMonth) setSelectedMonth(nextStr)
+  }
+
+  const [y, m] = selectedMonth.split('-').map(Number)
+  const monthLabel = `${y} 年 ${m} 月`
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const isCurrentMonth = selectedMonth === currentMonth
+
+  return (
+    <div className="mb-6 rounded-lg bg-white dark:bg-gray-800 shadow">
+      {/* Header + month nav */}
+      <div className="border-b border-gray-200 dark:border-gray-700 px-6 py-4 flex items-center justify-between">
+        <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">當月支出分析</h2>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={prevMonth}
+            className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400"
+          >
+            ‹
+          </button>
+          <span className="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-[100px] text-center">
+            {monthLabel}
+          </span>
+          <button
+            onClick={nextMonth}
+            disabled={isCurrentMonth}
+            className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 disabled:opacity-30"
+          >
+            ›
+          </button>
+        </div>
+      </div>
+
+      <div className="p-6">
+        {isLoading && (
+          <div className="text-center text-gray-400 py-8">載入中...</div>
+        )}
+
+        {!isLoading && d && (
+          <>
+            {/* Summary cards */}
+            <div className="grid gap-4 md:grid-cols-4 mb-6">
+              <div className="rounded-lg border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20 p-4">
+                <div className="text-xs font-medium text-red-700 dark:text-red-400 mb-1">日常支出</div>
+                <div className="text-xl font-bold text-red-600">{formatCurrency(d.summary.expenses)}</div>
+                <div className="text-xs text-red-400 mt-1">{d.expensesBreakdown.length} 個類別</div>
+              </div>
+              <div className="rounded-lg border border-orange-200 bg-orange-50 dark:border-orange-800 dark:bg-orange-900/20 p-4">
+                <div className="text-xs font-medium text-orange-700 dark:text-orange-400 mb-1">已付貨款（應付）</div>
+                <div className="text-xl font-bold text-orange-600">{formatCurrency(d.summary.vendorPayments)}</div>
+                <div className="text-xs text-orange-400 mt-1">{d.vendorPaymentsBreakdown.length} 家廠商</div>
+              </div>
+              <div className="rounded-lg border border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-900/20 p-4">
+                <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 mb-1">現金進貨</div>
+                <div className="text-xl font-bold text-yellow-600">{formatCurrency(d.summary.cashPurchases)}</div>
+                <div className="text-xs text-yellow-400 mt-1">{d.cashPurchasesBreakdown.length} 家廠商</div>
+              </div>
+              <div className="rounded-lg border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/30 p-4">
+                <div className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">本月總支出</div>
+                <div className="text-xl font-bold text-gray-900 dark:text-gray-100">{formatCurrency(d.summary.total)}</div>
+              </div>
+            </div>
+
+            <div className="grid gap-6 md:grid-cols-2">
+              {/* 日常支出 by category */}
+              <div>
+                <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">日常支出明細</h3>
+                {d.expensesBreakdown.length === 0 ? (
+                  <div className="text-sm text-gray-400 py-4 text-center">本月無支出記錄</div>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-100 dark:border-gray-700">
+                        <th className="text-left py-2 font-medium text-gray-500 dark:text-gray-400">類別</th>
+                        <th className="text-right py-2 font-medium text-gray-500 dark:text-gray-400">金額</th>
+                        <th className="text-right py-2 font-medium text-gray-500 dark:text-gray-400">佔比</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.expensesBreakdown.map((row) => (
+                        <tr key={row.category} className="border-b border-gray-50 dark:border-gray-700/50">
+                          <td className="py-2 text-gray-800 dark:text-gray-200">{row.category}</td>
+                          <td className="py-2 text-right font-medium text-red-600">{formatCurrency(row.amount)}</td>
+                          <td className="py-2 text-right text-gray-400 text-xs">
+                            {d.summary.expenses > 0 ? ((row.amount / d.summary.expenses) * 100).toFixed(0) : 0}%
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="font-semibold">
+                        <td className="py-2 text-gray-700 dark:text-gray-300">小計</td>
+                        <td className="py-2 text-right text-red-600">{formatCurrency(d.summary.expenses)}</td>
+                        <td></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              {/* 貨款 by vendor */}
+              <div>
+                <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">貨款支出明細</h3>
+                {d.vendorPaymentsBreakdown.length === 0 && d.cashPurchasesBreakdown.length === 0 ? (
+                  <div className="text-sm text-gray-400 py-4 text-center">本月無貨款付出</div>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-100 dark:border-gray-700">
+                        <th className="text-left py-2 font-medium text-gray-500 dark:text-gray-400">廠商</th>
+                        <th className="text-right py-2 font-medium text-gray-500 dark:text-gray-400">金額</th>
+                        <th className="text-right py-2 font-medium text-gray-500 dark:text-gray-400">筆數</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.vendorPaymentsBreakdown.map((row) => (
+                        <tr key={`ap-${row.vendor_code}`} className="border-b border-gray-50 dark:border-gray-700/50">
+                          <td className="py-2 text-gray-800 dark:text-gray-200">
+                            {row.vendor_name}
+                            <span className="ml-1 text-xs text-gray-400 bg-orange-100 dark:bg-orange-900/30 px-1 rounded">應付</span>
+                          </td>
+                          <td className="py-2 text-right font-medium text-orange-600">{formatCurrency(row.amount)}</td>
+                          <td className="py-2 text-right text-gray-400">{row.count}</td>
+                        </tr>
+                      ))}
+                      {d.cashPurchasesBreakdown.map((row) => (
+                        <tr key={`cash-${row.vendor_code}`} className="border-b border-gray-50 dark:border-gray-700/50">
+                          <td className="py-2 text-gray-800 dark:text-gray-200">
+                            {row.vendor_name}
+                            <span className="ml-1 text-xs text-gray-400 bg-yellow-100 dark:bg-yellow-900/30 px-1 rounded">現付</span>
+                          </td>
+                          <td className="py-2 text-right font-medium text-yellow-600">{formatCurrency(row.amount)}</td>
+                          <td className="py-2 text-right text-gray-400">{row.count}</td>
+                        </tr>
+                      ))}
+                      <tr className="font-semibold">
+                        <td className="py-2 text-gray-700 dark:text-gray-300">小計</td>
+                        <td className="py-2 text-right text-orange-600">
+                          {formatCurrency(d.summary.vendorPayments + d.summary.cashPurchases)}
+                        </td>
+                        <td></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
 }
 
 export default function FinanceDashboardPage() {
@@ -201,6 +390,9 @@ export default function FinanceDashboardPage() {
                 </p>
               </div>
             )}
+
+            {/* 當月支出分析 */}
+            <MonthlyExpensesSection />
 
             {/* 今日現金流 */}
             <div className="mb-6 rounded-lg bg-white dark:bg-gray-800 p-6 shadow">
