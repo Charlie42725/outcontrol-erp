@@ -519,7 +519,11 @@ export default function POSPage() {
   }
 
   const addIchibanPrize = (kuji: any, prize: any) => {
-    if (prize.remaining <= 0) {
+    const inCartCount = cart
+      .filter(item => item.ichiban_kuji_prize_id === prize.id)
+      .reduce((sum, item) => sum + item.quantity, 0)
+    const effectiveRemaining = prize.remaining - inCartCount
+    if (effectiveRemaining <= 0) {
       alert('此賞別已售完')
       return
     }
@@ -1645,12 +1649,16 @@ export default function POSPage() {
                               {(selectedKuji.ichiban_kuji_prizes || []).map((prize: any) => {
                                 const options = prize.ichiban_kuji_prize_options || []
                                 const isSelection = options.length > 0
+                                const inCartCount = cart
+                                  .filter(item => item.ichiban_kuji_prize_id === prize.id)
+                                  .reduce((sum, item) => sum + item.quantity, 0)
+                                const effectiveRemaining = prize.remaining - inCartCount
                                 return (
                                   <button
                                     key={prize.id}
                                     onClick={() => addIchibanPrize(selectedKuji, prize)}
-                                    disabled={prize.remaining <= 0}
-                                    className={`rounded p-3 shadow hover:shadow-md transition-all active:scale-95 flex flex-col items-center justify-center min-h-[100px] border-2 ${prize.remaining <= 0
+                                    disabled={effectiveRemaining <= 0}
+                                    className={`rounded p-3 shadow hover:shadow-md transition-all active:scale-95 flex flex-col items-center justify-center min-h-[100px] border-2 ${effectiveRemaining <= 0
                                       ? 'bg-gray-300 dark:bg-gray-700 border-gray-400 dark:border-gray-600 text-gray-500 cursor-not-allowed opacity-50'
                                       : isSelection
                                         ? 'bg-violet-700 hover:bg-violet-800 text-white border-violet-800'
@@ -1665,7 +1673,7 @@ export default function POSPage() {
                                       {isSelection ? '複選獎' : (prize.products?.name || prize.prize_name || prize.prize_tier)}
                                     </div>
                                     <div className="text-lg font-bold">{formatCurrency(selectedKuji.price || 0)}</div>
-                                    <div className="text-xs mt-1">剩餘: {prize.remaining}</div>
+                                    <div className="text-xs mt-1">剩餘: {effectiveRemaining}</div>
                                   </button>
                                 )
                               })}

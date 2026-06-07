@@ -207,11 +207,18 @@ export default function ARPageV2() {
       })
 
       const sortedGroups = Object.values(groups).sort((a, b) => {
-        // 未收/部分在前，已收清在後；同狀態按單號降冪
+        // 照銷售日期由新到舊排序，同日期再按未收/部分在前
+        const getDate = (group: CustomerGroup) => {
+          const dates = group.accounts
+            .filter(acc => acc.sales?.sale_date)
+            .map(acc => new Date(acc.sales!.sale_date).getTime())
+          return dates.length > 0 ? Math.max(...dates) : 0
+        }
+        const dateDiff = getDate(b) - getDate(a)
+        if (dateDiff !== 0) return dateDiff
         const aUnpaid = a.unpaid_count > 0 ? 1 : 0
         const bUnpaid = b.unpaid_count > 0 ? 1 : 0
-        if (bUnpaid !== aUnpaid) return bUnpaid - aUnpaid
-        return b.partner_code.localeCompare(a.partner_code)
+        return bUnpaid - aUnpaid
       })
 
       return sortedGroups
@@ -248,16 +255,25 @@ export default function ARPageV2() {
         }
       })
 
-      // 群組內帳款：未收/部分在前，已收清在後（同狀態保持 created_at 順序）
+      // 群組內帳款：照銷售日期由新到舊排序，同日期再按狀態排
       const statusOrder: Record<string, number> = { unpaid: 0, partial: 1, paid: 2 }
       Object.values(groups).forEach(group => {
-        group.accounts.sort((a, b) =>
-          (statusOrder[a.status] ?? 0) - (statusOrder[b.status] ?? 0)
-        )
+        group.accounts.sort((a, b) => {
+          const dateA = a.sales?.sale_date ? new Date(a.sales.sale_date).getTime() : 0
+          const dateB = b.sales?.sale_date ? new Date(b.sales.sale_date).getTime() : 0
+          if (dateB !== dateA) return dateB - dateA
+          return (statusOrder[a.status] ?? 0) - (statusOrder[b.status] ?? 0)
+        })
       })
 
-      // 轉換為陣列並按金額降冪排序（未收金額 > 0 的客戶自然排在前面）
-      const sortedGroups = Object.values(groups).sort((a, b) => b.total_balance - a.total_balance)
+      // 轉換為陣列並按最近銷售日期降冪排序
+      const getLatestSaleDate = (group: CustomerGroup) => {
+        const dates = group.accounts
+          .filter(acc => acc.sales?.sale_date)
+          .map(acc => new Date(acc.sales!.sale_date).getTime())
+        return dates.length > 0 ? Math.max(...dates) : 0
+      }
+      const sortedGroups = Object.values(groups).sort((a, b) => getLatestSaleDate(b) - getLatestSaleDate(a))
 
       // 應用篩選
       const filtered = sortedGroups.filter(group => {
