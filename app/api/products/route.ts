@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
 
     // Search by keyword (name, item_code, or barcode)
     if (keyword) {
-      query = query.or(`name.ilike.%${keyword}%,item_code.ilike.%${keyword}%,barcode.ilike.%${keyword}%`)
+      query = query.or(`name.ilike.*${keyword}*,item_code.ilike.*${keyword}*,barcode.ilike.*${keyword}*`)
     }
 
     // Apply sorting

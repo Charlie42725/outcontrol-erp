@@ -50,8 +50,6 @@ export default function EditIchibanKujiPage() {
   const [prizes, setPrizes] = useState<Prize[]>([])
   const [comboPrices, setComboPrices] = useState<ComboPrice[]>([])
   const [openingComboPrices, setOpeningComboPrices] = useState<ComboPrice[]>([])
-  const [products, setProducts] = useState<Product[]>([])
-  const [productsLoaded, setProductsLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -69,23 +67,8 @@ export default function EditIchibanKujiPage() {
   const isOfficial = setType === 'official'
 
   useEffect(() => {
-    fetchProducts()
     fetchKuji()
   }, [])
-
-  const fetchProducts = async () => {
-    try {
-      const res = await fetch('/api/products?active=true&all=true')
-      const data = await res.json()
-      if (data.ok) {
-        setProducts(data.data || [])
-      }
-    } catch (err) {
-      console.error('Failed to fetch products:', err)
-    } finally {
-      setProductsLoaded(true)
-    }
-  }
 
   const fetchKuji = async () => {
     setLoading(true)
@@ -223,7 +206,7 @@ export default function EditIchibanKujiPage() {
     setPrizes(updated)
   }
 
-  const searchProduct = (index: number, keyword: string) => {
+  const searchProduct = async (index: number, keyword: string) => {
     setSearchInputs({ ...searchInputs, [index]: keyword })
 
     if (!keyword.trim()) {
@@ -233,14 +216,11 @@ export default function EditIchibanKujiPage() {
       return
     }
 
-    const results = products.filter(p =>
-      p.barcode?.toLowerCase().includes(keyword.toLowerCase()) ||
-      p.product_barcodes?.some(b => b.barcode.toLowerCase().includes(keyword.toLowerCase())) ||
-      p.name.toLowerCase().includes(keyword.toLowerCase()) ||
-      p.item_code.toLowerCase().includes(keyword.toLowerCase())
-    ).slice(0, 20)
-
-    setSearchResults({ ...searchResults, [index]: results })
+    const res = await fetch(`/api/products?keyword=${encodeURIComponent(keyword)}&active=true&pageSize=20`)
+    const data = await res.json()
+    if (data.ok) {
+      setSearchResults(prev => ({ ...prev, [index]: data.data || [] }))
+    }
   }
 
   const selectProduct = (index: number, product: Product) => {
@@ -286,7 +266,7 @@ export default function EditIchibanKujiPage() {
     }
   }
 
-  const searchSelectionProduct = (index: number, keyword: string) => {
+  const searchSelectionProduct = async (index: number, keyword: string) => {
     setSelectionSearchInputs({ ...selectionSearchInputs, [index]: keyword })
     if (!keyword.trim()) {
       const newResults = { ...selectionSearchResults }
@@ -295,15 +275,12 @@ export default function EditIchibanKujiPage() {
       return
     }
     const alreadySelected = new Set(prizes[index].selection_products.map(p => p.id))
-    const results = products.filter(p =>
-      !alreadySelected.has(p.id) && (
-        p.barcode?.toLowerCase().includes(keyword.toLowerCase()) ||
-        p.product_barcodes?.some(b => b.barcode.toLowerCase().includes(keyword.toLowerCase())) ||
-        p.name.toLowerCase().includes(keyword.toLowerCase()) ||
-        p.item_code.toLowerCase().includes(keyword.toLowerCase())
-      )
-    ).slice(0, 20)
-    setSelectionSearchResults({ ...selectionSearchResults, [index]: results })
+    const res = await fetch(`/api/products?keyword=${encodeURIComponent(keyword)}&active=true&pageSize=20`)
+    const data = await res.json()
+    if (data.ok) {
+      const results = (data.data || []).filter((p: Product) => !alreadySelected.has(p.id))
+      setSelectionSearchResults(prev => ({ ...prev, [index]: results }))
+    }
   }
 
   const addSelectionProduct = (index: number, product: Product) => {
@@ -337,7 +314,7 @@ export default function EditIchibanKujiPage() {
   }
 
   // 最後賞搜尋
-  const searchLastPrizeProduct = (keyword: string) => {
+  const searchLastPrizeProduct = async (keyword: string) => {
     setLastPrizeSearchInput(keyword)
 
     if (!keyword.trim()) {
@@ -345,14 +322,11 @@ export default function EditIchibanKujiPage() {
       return
     }
 
-    const results = products.filter(p =>
-      p.barcode?.toLowerCase().includes(keyword.toLowerCase()) ||
-      p.product_barcodes?.some(b => b.barcode.toLowerCase().includes(keyword.toLowerCase())) ||
-      p.name.toLowerCase().includes(keyword.toLowerCase()) ||
-      p.item_code.toLowerCase().includes(keyword.toLowerCase())
-    ).slice(0, 20)
-
-    setLastPrizeSearchResults(results)
+    const res = await fetch(`/api/products?keyword=${encodeURIComponent(keyword)}&active=true&pageSize=20`)
+    const data = await res.json()
+    if (data.ok) {
+      setLastPrizeSearchResults(data.data || [])
+    }
   }
 
   const selectLastPrizeProduct = (product: Product) => {
@@ -883,9 +857,8 @@ export default function EditIchibanKujiPage() {
                           value={searchInputs[index] || ''}
                           onChange={(e) => searchProduct(index, e.target.value)}
                           onBlur={() => clearSearch(index)}
-                          disabled={!productsLoaded}
-                          className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                          placeholder={productsLoaded ? "掃碼或搜尋商品名稱/品號" : "商品載入中..."}
+                          className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
+                          placeholder="掃碼或搜尋商品名稱/品號"
                           autoComplete="off"
                         />
                         {searchResults[index] && searchResults[index].length > 0 && (
@@ -945,9 +918,8 @@ export default function EditIchibanKujiPage() {
                             value={selectionSearchInputs[index] || ''}
                             onChange={(e) => searchSelectionProduct(index, e.target.value)}
                             onBlur={() => clearSelectionSearch(index)}
-                            disabled={!productsLoaded}
-                            className="w-full rounded border border-violet-300 bg-white px-2 py-1 text-sm text-gray-900 disabled:bg-gray-100 disabled:text-gray-400 dark:border-violet-600 dark:bg-gray-700 dark:text-gray-100 dark:disabled:bg-gray-600"
-                            placeholder={productsLoaded ? "搜尋商品加入選項..." : "商品載入中..."}
+                            className="w-full rounded border border-violet-300 bg-white px-2 py-1 text-sm text-gray-900 dark:border-violet-600 dark:bg-gray-700 dark:text-gray-100"
+                            placeholder="搜尋商品加入選項..."
                             autoComplete="off"
                           />
                           {selectionSearchResults[index] && selectionSearchResults[index].length > 0 && (
