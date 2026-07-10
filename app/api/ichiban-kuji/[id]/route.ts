@@ -394,19 +394,23 @@ export async function PUT(
 
       if (ap) {
         const receivedPaid = ap.received_paid || 0
-        const newBalance = totalCost - receivedPaid
         const newStatus = receivedPaid >= totalCost ? 'paid' : receivedPaid > 0 ? 'partial' : 'unpaid'
 
-        await (supabaseServer
+        // 注意：不要寫 balance，它是 generated column（amount - received_paid），
+        // 一旦帶上 balance 整筆 UPDATE 會被 Postgres 拒絕，導致 amount/status 也不會更新。
+        const { error: apUpdateError } = await (supabaseServer
           .from('partner_accounts') as any)
           .update({
             amount: totalCost,
-            balance: newBalance,
             status: newStatus,
           })
           .eq('id', ap.id)
 
-        console.log(`[Ichiban Kuji PUT ${id}] Updated AP: amount=${totalCost}, balance=${newBalance}, status=${newStatus}`)
+        if (apUpdateError) {
+          console.error(`[Ichiban Kuji PUT ${id}] Failed to update AP:`, apUpdateError)
+        } else {
+          console.log(`[Ichiban Kuji PUT ${id}] Updated AP: amount=${totalCost}, status=${newStatus}`)
+        }
       }
     }
 
