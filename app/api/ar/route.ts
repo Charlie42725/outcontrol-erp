@@ -118,27 +118,41 @@ export async function GET(request: NextRequest) {
     }
 
     // 獲取這些客戶的所有帳款記錄
-    let query = supabaseServer
-      .from('partner_accounts')
-      .select('*')
-      .eq('partner_type', 'customer')
-      .eq('direction', 'AR')
-      .in('partner_code', pagedPartnerCodes)
-      .order('created_at', { ascending: true })
-
-    if (status) {
-      query = query.eq('status', status)
+    // 注意：PostgREST 伺服器端有 max_rows=1000 限制，.limit(10000) 無效，
+    // 一頁客戶的帳款筆數可能超過 1000（例如 97 位客戶 = 2320 筆），
+    // 必須分批（每批 1000 筆）抓取，否則列表會被截斷、顯示不完整。
+    const buildDetailQuery = (from: number) => {
+      let q = supabaseServer
+        .from('partner_accounts')
+        .select('*')
+        .eq('partner_type', 'customer')
+        .eq('direction', 'AR')
+        .in('partner_code', pagedPartnerCodes)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true }) // 穩定排序，避免分批時漏抓/重複
+      if (status) q = q.eq('status', status)
+      if (dueBefore) q = q.lte('due_date', dueBefore)
+      return q.range(from, from + 999)
     }
 
-    if (dueBefore) {
-      query = query.lte('due_date', dueBefore)
+    const accounts: any[] = []
+    let detailFrom = 0
+    let detailError: any = null
+    while (true) {
+      const { data: batch, error: batchError } = await buildDetailQuery(detailFrom)
+      if (batchError) {
+        detailError = batchError
+        break
+      }
+      if (!batch || batch.length === 0) break
+      accounts.push(...batch)
+      if (batch.length < 1000) break
+      detailFrom += 1000
     }
 
-    const { data: accounts, error } = await query.limit(10000)
-
-    if (error) {
+    if (detailError) {
       return NextResponse.json(
-        { ok: false, error: error.message },
+        { ok: false, error: detailError.message },
         { status: 500 }
       )
     }

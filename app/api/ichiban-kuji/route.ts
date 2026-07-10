@@ -46,6 +46,8 @@ export async function GET(request: NextRequest) {
         )
       `, { count: 'exact' })
       .order('created_at', { ascending: false })
+      // 固定巢狀獎品順序，避免每次重抓時前端獎品卡片亂跳
+      .order('prize_tier', { referencedTable: 'ichiban_kuji_prizes', ascending: true })
 
     if (active !== null) {
       query = query.eq('is_active', active === 'true')
