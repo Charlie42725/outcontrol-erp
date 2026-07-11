@@ -70,6 +70,7 @@ export function formatPaymentMethod(method: string): string {
     'transfer_esun': '轉帳 - 玉山',
     'transfer_union': '轉帳 - 聯邦',
     'transfer_linepay': '轉帳 - LINE Pay',
+    'transfer_jkopay': '街口支付',
     'transfer_linebank': '轉帳 - Line Bank',
     'transfer_post': '轉帳 - 郵局',
     'cod': '貨到付款',

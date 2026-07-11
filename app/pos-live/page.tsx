@@ -109,6 +109,13 @@ export default function POSPage() {
   const [discountValue, setDiscountValue] = useState(0)
   const barcodeInputRef = useRef<HTMLInputElement>(null)
 
+  // 多元付款
+  type MultiPayment = { method: PaymentMethod; amount: string }
+  const [isMultiPayment, setIsMultiPayment] = useState(false)
+  const [multiPayments, setMultiPayments] = useState<MultiPayment[]>([
+    { method: 'cash', amount: '' }
+  ])
+
   // Sales mode - 固定為直播模式
   const salesMode = 'live' as const
 
@@ -944,6 +951,12 @@ export default function POSPage() {
           discount_type: discountType,
           discount_value: discountValue,
           use_store_credit: useStoreCredit,
+          // 多元付款：傳送 payments 陣列
+          payments: isMultiPayment && isPaid
+            ? multiPayments
+              .filter(p => parseFloat(p.amount) > 0)
+              .map(p => ({ method: p.method, amount: parseFloat(p.amount) }))
+            : undefined,
           // 傳送每個品項的出貨狀態（官方套獎品 realProductId 為 null）
           items: checkoutCart.map((item) => ({
             product_id: item.ichiban_kuji_prize_id ? (item.realProductId ?? null) : item.product_id,
@@ -971,6 +984,9 @@ export default function POSPage() {
         setNote('')
         setDiscountType('none')
         setDiscountValue(0)
+        // 重置多元付款
+        setIsMultiPayment(false)
+        setMultiPayments([{ method: 'cash', amount: '' }])
         mutateTodaySales() // Refresh today's sales
         mutateIchibanKujis() // Refresh ichiban kuji inventory
         mutateCustomers() // Refresh customers to update store credit
@@ -2110,24 +2126,137 @@ export default function POSPage() {
               {/* Payment Method - Button Grid (從帳戶動態載入) */}
               <div>
                 <label className="block font-medium mb-1.5 text-sm text-slate-300">付款方式</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {paymentAccounts.map((account) => (
+
+                {/* 單一付款模式 */}
+                {!isMultiPayment && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {paymentAccounts.map((account) => (
+                      <button
+                        key={account.id}
+                        onClick={() => {
+                          setPaymentMethod(account.payment_method_code as PaymentMethod)
+                          // 只有待定是未收款，其他都是已收款
+                          setIsPaid(account.payment_method_code !== 'pending')
+                        }}
+                        className={`py-2.5 px-3 rounded-lg text-sm transition-all ${paymentMethod === account.payment_method_code
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                          }`}
+                      >
+                        {(account.display_name || account.account_name).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Multi-payment toggle */}
+                {isPaid && !isMultiPayment && (
+                  <div className="mt-2">
                     <button
-                      key={account.id}
                       onClick={() => {
-                        setPaymentMethod(account.payment_method_code as PaymentMethod)
-                        // 只有待定是未收款，其他都是已收款
-                        setIsPaid(account.payment_method_code !== 'pending')
+                        setIsMultiPayment(true)
+                        const firstMethod = (paymentMethod !== 'pending' ? paymentMethod : 'cash') as PaymentMethod
+                        setMultiPayments([{ method: firstMethod, amount: String(finalTotal) }])
                       }}
-                      className={`py-2.5 px-3 rounded-lg text-sm transition-all ${paymentMethod === account.payment_method_code
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-                        }`}
+                      className="w-full py-2 rounded-lg text-sm font-medium transition-all bg-slate-700 text-slate-300 hover:bg-slate-600 border border-slate-600"
                     >
-                      {(account.display_name || account.account_name).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')}
+                      切換多元付款
                     </button>
-                  ))}
-                </div>
+                  </div>
+                )}
+
+                {/* Multi-payment inputs */}
+                {isMultiPayment && isPaid && (
+                  <div className="space-y-2 p-3 bg-slate-700/50 rounded-lg border border-orange-500">
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="text-sm font-medium text-orange-400">多元付款模式</div>
+                      <button
+                        onClick={() => {
+                          setIsMultiPayment(false)
+                          setMultiPayments([{ method: 'cash', amount: '' }])
+                        }}
+                        className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded bg-slate-600 hover:bg-slate-500 transition-colors"
+                      >
+                        ← 返回單一付款
+                      </button>
+                    </div>
+                    {multiPayments.map((payment, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <select
+                          value={payment.method}
+                          onChange={(e) => {
+                            const updated = [...multiPayments]
+                            updated[index].method = e.target.value as PaymentMethod
+                            setMultiPayments(updated)
+                          }}
+                          className="flex-1 rounded px-2 py-1.5 text-sm bg-slate-600 text-white border border-slate-500 focus:border-indigo-500 focus:outline-none"
+                        >
+                          {paymentAccounts
+                            .filter(acc => acc.payment_method_code !== 'pending')
+                            .map(acc => (
+                              <option key={acc.id} value={acc.payment_method_code as string}>
+                                {(acc.display_name || acc.account_name).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim()}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          type="number"
+                          value={payment.amount}
+                          onChange={(e) => {
+                            const updated = [...multiPayments]
+                            updated[index].amount = e.target.value
+                            setMultiPayments(updated)
+                          }}
+                          placeholder="金額"
+                          className="w-24 rounded px-2 py-1.5 text-sm text-right bg-slate-600 text-white border border-slate-500 focus:border-indigo-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        {multiPayments.length > 1 && (
+                          <button
+                            onClick={() => {
+                              setMultiPayments(multiPayments.filter((_, i) => i !== index))
+                            }}
+                            className="text-red-400 hover:text-red-300 px-1"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <button
+                      onClick={() => {
+                        setMultiPayments([...multiPayments, { method: 'cash', amount: '' }])
+                      }}
+                      className="w-full py-1.5 text-xs text-slate-400 hover:text-white border border-dashed border-slate-500 rounded hover:border-slate-400 transition-colors"
+                    >
+                      ＋ 新增付款方式
+                    </button>
+
+                    {/* 金額統計 */}
+                    <div className="pt-2 border-t border-slate-600 space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">已分配</span>
+                        <span className={`font-bold ${multiPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0) === finalTotal
+                          ? 'text-emerald-400'
+                          : 'text-orange-400'
+                          }`}>
+                          {formatCurrency(multiPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0))}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">應收</span>
+                        <span className="text-white">{formatCurrency(finalTotal)}</span>
+                      </div>
+                      {multiPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0) !== finalTotal && (
+                        <div className="flex justify-between text-xs">
+                          <span className="text-orange-400">差額</span>
+                          <span className="text-orange-400 font-bold">
+                            {formatCurrency(Math.abs(finalTotal - multiPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0)))}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Discount - Button Selection */}
@@ -2214,9 +2343,20 @@ export default function POSPage() {
 
             {/* Checkout Button - Fixed at bottom - 放大結帳按鈕 */}
             <div className="p-3 border-t border-slate-700 bg-slate-800">
+              {/* 多元付款金額不符提示 */}
+              {isMultiPayment && isPaid && cart.length > 0 && multiPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0) !== finalTotal && (
+                <div className="mb-2 text-center text-orange-400 text-sm">
+                  付款金額不符，請調整分配金額
+                </div>
+              )}
               <button
                 onClick={handleCheckout}
-                disabled={loading || cart.length === 0}
+                disabled={
+                  loading ||
+                  cart.length === 0 ||
+                  // 多元付款金額不符時禁用
+                  (isMultiPayment && isPaid && multiPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0) !== finalTotal)
+                }
                 className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-600 text-white font-bold text-xl py-4 rounded-lg transition-all active:scale-[0.98] disabled:cursor-not-allowed"
               >
                 {loading ? '處理中...' : '確認結帳'}

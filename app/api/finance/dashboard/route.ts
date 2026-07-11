@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
     // 3. 計算今日銷售收入
     const { data: todaySales, error: salesError } = await (supabaseServer
       .from('sales') as any)
-      .select('total, payment_method, account_id, is_paid')
+      .select('total, payment_method, account_id, is_paid, payments')
       .gte('sale_date', today)
       .lte('sale_date', today + 'T23:59:59')
       .eq('is_paid', true)
@@ -94,10 +94,20 @@ export async function GET(request: NextRequest) {
       return acc
     }, {}) || {}
 
-    // 8. 今日各帳戶收入統計
+    // 8. 今日各帳戶收入統計（多元付款依 payments 拆帳到各帳戶，否則 fallback 回單一 account_id）
+    const paymentCodeToAccountId: Record<string, string> = {}
+    for (const a of accounts || []) {
+      if (a.payment_method_code) paymentCodeToAccountId[a.payment_method_code] = a.id
+    }
     const todaySalesByAccount = todaySales?.reduce((acc: any, sale: any) => {
-      if (sale.account_id) {
-        acc[sale.account_id] = (acc[sale.account_id] || 0) + sale.total
+      const parts = Array.isArray(sale.payments) && sale.payments.length > 0
+        ? sale.payments.map((p: any) => ({
+            accId: paymentCodeToAccountId[p.method] || sale.account_id,
+            amount: Number(p.amount) || 0,
+          }))
+        : [{ accId: sale.account_id, amount: sale.total }]
+      for (const part of parts) {
+        if (part.accId) acc[part.accId] = (acc[part.accId] || 0) + part.amount
       }
       return acc
     }, {}) || {}

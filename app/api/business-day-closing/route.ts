@@ -8,6 +8,38 @@ function getTaiwanDate(): string {
   return taiwanTime.toISOString().split('T')[0]
 }
 
+type PaymentPart = { method: string; amount: number }
+
+// 取得一筆銷售的分帳明細：多元付款讀 payments，否則 fallback 回單一 payment_method
+function getPaymentParts(sale: any): PaymentPart[] {
+  if (Array.isArray(sale.payments) && sale.payments.length > 0) {
+    return sale.payments
+      .filter((p: any) => p && p.method != null)
+      .map((p: any) => ({ method: p.method as string, amount: Number(p.amount) || 0 }))
+  }
+  return [{ method: sale.payment_method, amount: sale.total }]
+}
+
+// 依付款方式把金額累加到對應統計桶（total_ / paid_ / unpaid_）
+function addToBucket(stats: any, prefix: string, method: string, amount: number) {
+  if (method === 'cash') stats[`${prefix}cash`] += amount
+  else if (method === 'card') stats[`${prefix}card`] += amount
+  else if (method === 'cod') stats[`${prefix}cod`] += amount
+  else if (method?.startsWith('transfer_')) stats[`${prefix}transfer`] += amount
+}
+
+// 建立 payment_method_code -> account_id 對照表（供 sales_by_account 拆帳）
+async function fetchAccountMap(): Promise<Record<string, string>> {
+  const { data } = await (supabaseServer.from('accounts') as any)
+    .select('id, payment_method_code')
+    .eq('is_active', true)
+  const map: Record<string, string> = {}
+  for (const a of data || []) {
+    if (a.payment_method_code) map[a.payment_method_code] = a.id
+  }
+  return map
+}
+
 // GET /api/business-day-closing - 獲取指定營業日統計，或列出所有日結記錄
 export async function GET(request: NextRequest) {
   try {
@@ -58,7 +90,7 @@ export async function GET(request: NextRequest) {
     // 2. 計算該營業日的銷售統計（用 sale_date 查詢）
     const { data: sales, error: salesError } = await (supabaseServer
       .from('sales') as any)
-      .select('id, total, payment_method, account_id, is_paid, source, sale_no, created_at, store_credit_used')
+      .select('id, total, payment_method, account_id, is_paid, source, sale_no, created_at, store_credit_used, payments')
       .eq('sale_date', businessDate)
       .eq('source', source)
       .eq('status', 'confirmed')
@@ -121,51 +153,33 @@ export async function GET(request: NextRequest) {
       sales_by_account: {} as { [key: string]: number },
     }
 
+    const accountMap = await fetchAccountMap()
+
     sales?.forEach((sale: any) => {
       stats.total_sales += sale.total
       stats.store_credit_used += sale.store_credit_used || 0
 
-      if (sale.payment_method === 'cash') {
-        stats.total_cash += sale.total
-      } else if (sale.payment_method === 'card') {
-        stats.total_card += sale.total
-      } else if (sale.payment_method === 'cod') {
-        stats.total_cod += sale.total
-      } else if (sale.payment_method.startsWith('transfer_')) {
-        stats.total_transfer += sale.total
-      }
+      const parts = getPaymentParts(sale)
+      parts.forEach(p => addToBucket(stats, 'total_', p.method, p.amount))
 
       if (sale.is_paid) {
         stats.paid_count += 1
         stats.paid_sales += sale.total
 
-        if (sale.payment_method === 'cash') {
-          stats.paid_cash += sale.total
-        } else if (sale.payment_method === 'card') {
-          stats.paid_card += sale.total
-        } else if (sale.payment_method === 'cod') {
-          stats.paid_cod += sale.total
-        } else if (sale.payment_method.startsWith('transfer_')) {
-          stats.paid_transfer += sale.total
-        }
+        parts.forEach(p => addToBucket(stats, 'paid_', p.method, p.amount))
 
-        if (sale.account_id) {
-          stats.sales_by_account[sale.account_id] =
-            (stats.sales_by_account[sale.account_id] || 0) + sale.total
-        }
+        parts.forEach(p => {
+          const accId = accountMap[p.method] || sale.account_id
+          if (accId) {
+            stats.sales_by_account[accId] =
+              (stats.sales_by_account[accId] || 0) + p.amount
+          }
+        })
       } else {
         stats.unpaid_count += 1
         stats.unpaid_sales += sale.total
 
-        if (sale.payment_method === 'cash') {
-          stats.unpaid_cash += sale.total
-        } else if (sale.payment_method === 'card') {
-          stats.unpaid_card += sale.total
-        } else if (sale.payment_method === 'cod') {
-          stats.unpaid_cod += sale.total
-        } else if (sale.payment_method.startsWith('transfer_')) {
-          stats.unpaid_transfer += sale.total
-        }
+        parts.forEach(p => addToBucket(stats, 'unpaid_', p.method, p.amount))
       }
     })
 
@@ -243,7 +257,7 @@ export async function POST(request: NextRequest) {
     // 2. 計算該營業日銷售統計（用 sale_date 查詢）
     const { data: sales, error: salesError } = await (supabaseServer
       .from('sales') as any)
-      .select('total, payment_method, account_id, is_paid, source, sale_no, created_at')
+      .select('total, payment_method, account_id, is_paid, source, sale_no, created_at, payments')
       .eq('sale_date', businessDate)
       .eq('source', source)
       .eq('status', 'confirmed')
@@ -280,50 +294,32 @@ export async function POST(request: NextRequest) {
       sales_by_account: {} as { [key: string]: number },
     }
 
+    const accountMap = await fetchAccountMap()
+
     sales?.forEach((sale: any) => {
       stats.total_sales += sale.total
 
-      if (sale.payment_method === 'cash') {
-        stats.total_cash += sale.total
-      } else if (sale.payment_method === 'card') {
-        stats.total_card += sale.total
-      } else if (sale.payment_method === 'cod') {
-        stats.total_cod += sale.total
-      } else if (sale.payment_method.startsWith('transfer_')) {
-        stats.total_transfer += sale.total
-      }
+      const parts = getPaymentParts(sale)
+      parts.forEach(p => addToBucket(stats, 'total_', p.method, p.amount))
 
       if (sale.is_paid) {
         stats.paid_count += 1
         stats.paid_sales += sale.total
 
-        if (sale.payment_method === 'cash') {
-          stats.paid_cash += sale.total
-        } else if (sale.payment_method === 'card') {
-          stats.paid_card += sale.total
-        } else if (sale.payment_method === 'cod') {
-          stats.paid_cod += sale.total
-        } else if (sale.payment_method.startsWith('transfer_')) {
-          stats.paid_transfer += sale.total
-        }
+        parts.forEach(p => addToBucket(stats, 'paid_', p.method, p.amount))
 
-        if (sale.account_id) {
-          stats.sales_by_account[sale.account_id] =
-            (stats.sales_by_account[sale.account_id] || 0) + sale.total
-        }
+        parts.forEach(p => {
+          const accId = accountMap[p.method] || sale.account_id
+          if (accId) {
+            stats.sales_by_account[accId] =
+              (stats.sales_by_account[accId] || 0) + p.amount
+          }
+        })
       } else {
         stats.unpaid_count += 1
         stats.unpaid_sales += sale.total
 
-        if (sale.payment_method === 'cash') {
-          stats.unpaid_cash += sale.total
-        } else if (sale.payment_method === 'card') {
-          stats.unpaid_card += sale.total
-        } else if (sale.payment_method === 'cod') {
-          stats.unpaid_cod += sale.total
-        } else if (sale.payment_method.startsWith('transfer_')) {
-          stats.unpaid_transfer += sale.total
-        }
+        parts.forEach(p => addToBucket(stats, 'unpaid_', p.method, p.amount))
       }
     })
 

@@ -838,6 +838,10 @@ export async function POST(request: NextRequest) {
         store_credit_used: storeCreditUsed,
         total: finalTotal,
         status: 'confirmed',
+        // 多元付款：保存分帳明細供報表拆帳（單一付款維持 null，報表 fallback 回 payment_method）
+        payments: (effectiveIsPaid && draft.payments && draft.payments.length > 1)
+          ? draft.payments
+          : null,
         updated_at: taiwanTime.toISOString(),
       })
       .eq('id', sale.id)

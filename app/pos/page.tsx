@@ -258,8 +258,8 @@ export default function POSPage() {
   const { data: rawPaymentAccounts = [] } = useSWR<PaymentAccount[]>('/api/accounts?active_only=true')
 
   const paymentAccounts = useMemo(() => {
-    const POS_ALLOWED_CODES = ['cash', 'pending']
-    const POS_ALLOWED_NAMES = ['國泰公司戶', 'LinePay', 'LINE Pay', 'Line Pay', 'linepay']
+    const POS_ALLOWED_CODES = ['cash', 'pending', 'transfer_jkopay']
+    const POS_ALLOWED_NAMES = ['國泰公司戶', 'LinePay', 'LINE Pay', 'Line Pay', 'linepay', '街口']
     return rawPaymentAccounts.filter((acc) =>
       acc.payment_method_code && (
         POS_ALLOWED_CODES.includes(acc.payment_method_code) ||
@@ -2126,14 +2126,13 @@ export default function POSPage() {
                           }}
                           className="flex-1 rounded px-2 py-1.5 text-sm bg-slate-600 text-white border border-slate-500 focus:border-indigo-500 focus:outline-none"
                         >
-                          <option value="cash">現金</option>
-                          <option value="card">刷卡</option>
-                          <option value="transfer_cathay">國泰</option>
-                          <option value="transfer_fubon">富邦</option>
-                          <option value="transfer_esun">玉山</option>
-                          <option value="transfer_union">聯邦</option>
-                          <option value="transfer_linepay">LINE</option>
-                          <option value="cod">貨到</option>
+                          {paymentAccounts
+                            .filter(acc => acc.payment_method_code !== 'pending')
+                            .map(acc => (
+                              <option key={acc.id} value={acc.payment_method_code as string}>
+                                {(acc.display_name || acc.account_name).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim()}
+                              </option>
+                            ))}
                         </select>
                         <input
                           type="number"

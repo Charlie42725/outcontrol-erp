@@ -65,6 +65,7 @@ export type PaymentMethod =
   | 'transfer_esun'
   | 'transfer_union'
   | 'transfer_linepay'
+  | 'transfer_jkopay'
   | 'transfer_linebank'
   | 'transfer_post'
   | 'cod'
