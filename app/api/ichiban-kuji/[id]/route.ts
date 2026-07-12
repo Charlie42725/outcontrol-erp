@@ -153,32 +153,6 @@ export async function PUT(
 
     const avgCost = totalDraws > 0 ? totalCost / totalDraws : 0
 
-    // Update ichiban kuji
-    const { error: updateError } = await (supabaseServer
-      .from('ichiban_kuji') as any)
-      .update({
-        name: draft.name,
-        barcode: draft.barcode || null,
-        price: draft.price,
-        total_draws: totalDraws,
-        avg_cost: avgCost,
-        set_type: draft.set_type || 'custom',
-        total_cost: totalCost,
-        combo_prices: draft.combo_prices || [],
-        opening_combo_prices: draft.opening_combo_prices || [],
-        // 最後賞
-        last_prize_name: draft.last_prize_name || null,
-        last_prize_product_id: isOfficial ? null : (draft.last_prize_product_id || null),
-      })
-      .eq('id', id)
-
-    if (updateError) {
-      return NextResponse.json(
-        { ok: false, error: updateError.message },
-        { status: 500 }
-      )
-    }
-
     // 讀取舊的 prizes（包含 ID，用於 UPDATE）
     const { data: oldPrizes } = await (supabaseServer
       .from('ichiban_kuji_prizes') as any)
@@ -235,11 +209,85 @@ export async function PUT(
       newPrizesMap.set(key, prize)
     }
 
+    // 前置檢查：先算出要刪除的舊賞項，並確認都沒有銷售記錄。
+    // 一旦有任一個不能刪，整個更新在「還沒寫入任何資料前」就中止，
+    // 避免像過去那樣新賞項已 INSERT、舊賞項卻刪不掉而殘留成重複。
+    const prizesToDelete: any[] = []
+    for (const [key, oldPrize] of oldPrizesMap) {
+      if (!newPrizesMap.has(key)) prizesToDelete.push(oldPrize)
+    }
+    if (prizesToDelete.length > 0) {
+      const { data: blockingItems } = await (supabaseServer
+        .from('sale_items') as any)
+        .select('ichiban_kuji_prize_id')
+        .in('ichiban_kuji_prize_id', prizesToDelete.map((p: any) => p.id))
+
+      if (blockingItems && blockingItems.length > 0) {
+        const blockedIds = new Set(blockingItems.map((s: any) => s.ichiban_kuji_prize_id))
+        const blockedTiers = prizesToDelete
+          .filter((p: any) => blockedIds.has(p.id))
+          .map((p: any) => p.prize_tier)
+          .join('、')
+        return NextResponse.json(
+          { ok: false, error: `賞項 ${blockedTiers} 已有銷售記錄，無法刪除。請保留這些賞項（可將數量設為 0），或不要更改它們的賞別代碼。` },
+          { status: 400 }
+        )
+      }
+    }
+
+    // 通過前置檢查，開始寫入 --------------------------------------------------
+
+    // 更新主檔
+    const { error: updateError } = await (supabaseServer
+      .from('ichiban_kuji') as any)
+      .update({
+        name: draft.name,
+        barcode: draft.barcode || null,
+        price: draft.price,
+        total_draws: totalDraws,
+        avg_cost: avgCost,
+        set_type: draft.set_type || 'custom',
+        total_cost: totalCost,
+        combo_prices: draft.combo_prices || [],
+        opening_combo_prices: draft.opening_combo_prices || [],
+        // 最後賞
+        last_prize_name: draft.last_prize_name || null,
+        last_prize_product_id: isOfficial ? null : (draft.last_prize_product_id || null),
+      })
+      .eq('id', id)
+
+    if (updateError) {
+      return NextResponse.json(
+        { ok: false, error: updateError.message },
+        { status: 500 }
+      )
+    }
+
     let updatedCount = 0
     let insertedCount = 0
     let deletedCount = 0
 
-    // 1. UPDATE 或 INSERT 新的 prizes
+    // 1. 先 DELETE 被移除的賞項（前置檢查已確認無銷售，options 會 CASCADE）
+    if (prizesToDelete.length > 0) {
+      const { error: deleteError } = await (supabaseServer
+        .from('ichiban_kuji_prizes') as any)
+        .delete()
+        .in('id', prizesToDelete.map((p: any) => p.id))
+
+      if (deleteError) {
+        console.error(`[Ichiban Kuji PUT ${id}] Failed to delete prizes:`, deleteError)
+        return NextResponse.json(
+          { ok: false, error: `刪除賞項失敗: ${deleteError.message}` },
+          { status: 500 }
+        )
+      }
+      deletedCount = prizesToDelete.length
+      for (const p of prizesToDelete) {
+        console.log(`[Ichiban Kuji PUT ${id}] Deleted prize [${p.prize_tier}]`)
+      }
+    }
+
+    // 2. UPDATE 或 INSERT 新的 prizes
     for (const [key, newPrize] of newPrizesMap) {
       const oldPrize = oldPrizesMap.get(key)
 
@@ -341,43 +389,6 @@ export async function PUT(
         if (consumedButRemoved.length > 0) {
           console.warn(`[Ichiban Kuji PUT ${id}] Cannot remove consumed options for ${key}`)
         }
-      }
-    }
-
-    // 2. DELETE 被移除的 prizes（檢查是否有銷售記錄）
-    for (const [key, oldPrize] of oldPrizesMap) {
-      if (!newPrizesMap.has(key)) {
-        // 檢查是否有銷售記錄
-        const { data: saleItems } = await (supabaseServer
-          .from('sale_items') as any)
-          .select('id')
-          .eq('ichiban_kuji_prize_id', oldPrize.id)
-          .limit(1)
-
-        if (saleItems && saleItems.length > 0) {
-          console.warn(`[Ichiban Kuji PUT ${id}] Cannot delete prize ${key} - has sale records`)
-          return NextResponse.json(
-            { ok: false, error: `賞項 ${oldPrize.prize_tier} 已有銷售記錄，無法刪除。請保留此賞項或將數量設為 0。` },
-            { status: 400 }
-          )
-        }
-
-        // 沒有銷售記錄，可以刪除（options 會 CASCADE 刪除）
-        const { error: deleteError } = await (supabaseServer
-          .from('ichiban_kuji_prizes') as any)
-          .delete()
-          .eq('id', oldPrize.id)
-
-        if (deleteError) {
-          console.error(`[Ichiban Kuji PUT ${id}] Failed to delete prize ${key}:`, deleteError)
-          return NextResponse.json(
-            { ok: false, error: `刪除賞項失敗: ${deleteError.message}` },
-            { status: 500 }
-          )
-        }
-
-        deletedCount++
-        console.log(`[Ichiban Kuji PUT ${id}] Deleted prize ${key}`)
       }
     }
 

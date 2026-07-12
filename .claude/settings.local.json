@@ -44,7 +44,11 @@
       "Bash(node ar_check.mjs)",
       "Bash(node ar_api_repro.mjs)",
       "Bash(node scripts/recalc-official-kuji-ap.js)",
-      "Bash(node scripts/recalc-official-kuji-ap.js --apply)"
+      "Bash(node scripts/recalc-official-kuji-ap.js --apply)",
+      "Bash(node scripts/diagnose-lulu.js)",
+      "Bash(node scripts/diagnose-lulu2.js)",
+      "Bash(node scripts/cleanup-lulu-dupes.js)",
+      "Bash(node scripts/cleanup-lulu-dupes.js --apply)"
     ]
   }
 }
