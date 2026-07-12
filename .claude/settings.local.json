@@ -48,7 +48,9 @@
       "Bash(node scripts/diagnose-lulu.js)",
       "Bash(node scripts/diagnose-lulu2.js)",
       "Bash(node scripts/cleanup-lulu-dupes.js)",
-      "Bash(node scripts/cleanup-lulu-dupes.js --apply)"
+      "Bash(node scripts/cleanup-lulu-dupes.js --apply)",
+      "Bash(node scripts/rename-lulu-letters-to-numbers.js)",
+      "Bash(node scripts/rename-lulu-letters-to-numbers.js --apply)"
     ]
   }
 }
