@@ -50,7 +50,8 @@
       "Bash(node scripts/cleanup-lulu-dupes.js)",
       "Bash(node scripts/cleanup-lulu-dupes.js --apply)",
       "Bash(node scripts/rename-lulu-letters-to-numbers.js)",
-      "Bash(node scripts/rename-lulu-letters-to-numbers.js --apply)"
+      "Bash(node scripts/rename-lulu-letters-to-numbers.js --apply)",
+      "PowerShell(npx tsc --noEmit -p tsconfig.json 2>&1 | Select-Object -First 30)"
     ]
   }
 }
