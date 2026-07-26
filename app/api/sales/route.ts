@@ -6,6 +6,10 @@ import { generateCode } from '@/lib/utils'
 import { updateAccountBalance } from '@/lib/account-service'
 import { getTaiwanTime } from '@/lib/timezone'
 
+// 結帳流程有 20 幾次 Supabase 往返，預設 10 秒容易在網路不順時逾時，
+// 逾時會回 HTML 錯誤頁而不是 JSON，前端只能顯示籠統的「結帳失敗」
+export const maxDuration = 60
+
 // GET /api/sales - List sales with items summary
 export async function GET(request: NextRequest) {
   try {

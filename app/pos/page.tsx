@@ -914,7 +914,16 @@ export default function POSPage() {
         }),
       })
 
-      const data = await res.json()
+      // 回應不一定是 JSON（函式逾時／崩潰會回 HTML 錯誤頁），先取文字再解析才看得到真正原因
+      const raw = await res.text()
+      let data: any
+      try {
+        data = JSON.parse(raw)
+      } catch {
+        console.error('[POS] 結帳回應不是 JSON', res.status, res.statusText, raw.slice(0, 500))
+        setError(`結帳失敗（HTTP ${res.status}）：伺服器沒有回傳有效回應。訂單可能已建立，請先到銷售紀錄確認再重試`)
+        return
+      }
 
       if (data.ok) {
         setCart([])
@@ -951,7 +960,8 @@ export default function POSPage() {
         setError(data.error || '結帳失敗')
       }
     } catch (err) {
-      setError('結帳失敗')
+      console.error('[POS] 結帳例外', err)
+      setError(`結帳失敗：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setLoading(false)
     }
