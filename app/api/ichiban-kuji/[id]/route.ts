@@ -535,6 +535,45 @@ export async function DELETE(
       )
     }
 
+    // 官方套建立時會一起建 AP，刪一番賞要連 AP 一起刪，否則應付帳款頁會留著這筆金額。
+    // 已經付過款的不給刪：付款單、帳戶交易都掛在這筆 AP 上，刪掉就對不回來。
+    const { data: apRecords, error: apReadError } = await (supabaseServer
+      .from('partner_accounts') as any)
+      .select('id, received_paid')
+      .eq('ref_type', 'ichiban_kuji')
+      .eq('ref_id', id)
+
+    if (apReadError) {
+      return NextResponse.json(
+        { ok: false, error: `讀取應付帳款失敗: ${apReadError.message}` },
+        { status: 500 }
+      )
+    }
+
+    const apIds = (apRecords || []).map((ap: any) => ap.id)
+    if (apIds.length > 0) {
+      const { data: apAllocations, error: allocReadError } = await (supabaseServer
+        .from('settlement_allocations') as any)
+        .select('id')
+        .in('partner_account_id', apIds)
+        .limit(1)
+
+      if (allocReadError) {
+        return NextResponse.json(
+          { ok: false, error: `讀取付款紀錄失敗: ${allocReadError.message}` },
+          { status: 500 }
+        )
+      }
+
+      const paidTotal = (apRecords || []).reduce((sum: number, ap: any) => sum + (Number(ap.received_paid) || 0), 0)
+      if (paidTotal > 0 || (apAllocations && apAllocations.length > 0)) {
+        return NextResponse.json(
+          { ok: false, error: `此一番賞已有付款紀錄（已付 $${paidTotal}），無法刪除` },
+          { status: 400 }
+        )
+      }
+    }
+
     // Delete prizes first (cascade should handle this, but being explicit)
     await (supabaseServer
       .from('ichiban_kuji_prizes') as any)
@@ -552,6 +591,20 @@ export async function DELETE(
         { ok: false, error: deleteError.message },
         { status: 500 }
       )
+    }
+
+    if (apIds.length > 0) {
+      const { error: apDeleteError } = await (supabaseServer
+        .from('partner_accounts') as any)
+        .delete()
+        .in('id', apIds)
+
+      if (apDeleteError) {
+        return NextResponse.json(
+          { ok: false, error: `一番賞已刪除，但應付帳款刪除失敗: ${apDeleteError.message}` },
+          { status: 500 }
+        )
+      }
     }
 
     return NextResponse.json({ ok: true })

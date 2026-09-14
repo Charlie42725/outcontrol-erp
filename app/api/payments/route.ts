@@ -3,6 +3,7 @@ import { supabaseServer } from '@/lib/supabase/server'
 import { settlementSchema } from '@/lib/schemas'
 import { fromZodError } from 'zod-validation-error'
 import { updateAccountBalance } from '@/lib/account-service'
+import { applyAllocations, deleteSettlement, resolvePaymentAccount, revertAllocations } from '@/lib/settlement-service'
 import { getTaiwanDateString } from '@/lib/timezone'
 
 // POST /api/payments - Create payment (vendor payment)
@@ -38,39 +39,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Verify all accounts are AP（批次查詢優化）
-    const accountIds = draft.allocations.map(a => a.partner_account_id)
-    const { data: accounts } = await (supabaseServer
-      .from('partner_accounts') as any)
-      .select('id, direction, balance')
-      .in('id', accountIds)
-
-    const accountMap = new Map((accounts || []).map((a: any) => [a.id, a]))
-
-    for (const allocation of draft.allocations) {
-      const account = accountMap.get(allocation.partner_account_id) as { id: string; direction: string; balance: number } | undefined
-
-      if (!account) {
-        return NextResponse.json(
-          { ok: false, error: `Account not found: ${allocation.partner_account_id}` },
-          { status: 400 }
-        )
-      }
-
-      if (account.direction !== 'AP') {
-        return NextResponse.json(
-          { ok: false, error: '只能沖銷應付帳款' },
-          { status: 400 }
-        )
-      }
-
-      if (allocation.amount > account.balance) {
-        return NextResponse.json(
-          { ok: false, error: `Allocation amount exceeds account balance` },
-          { status: 400 }
-        )
-      }
+    // 先確定錢從哪個帳戶出，找不到就不建單
+    const resolved = await resolvePaymentAccount(supabaseServer, draft.account_id, draft.method)
+    if (!resolved.ok) {
+      return NextResponse.json({ ok: false, error: resolved.error }, { status: 400 })
     }
+    const accountId = resolved.accountId
 
     // Create settlement（使用台灣時間）
     const { data: settlement, error: settlementError } = await (supabaseServer
@@ -83,7 +57,7 @@ export async function POST(request: NextRequest) {
         method: draft.method || 'cash',
         amount: draft.amount,
         note: draft.note || null,
-        account_id: draft.account_id || null,  // 儲存用戶選擇的帳戶
+        account_id: accountId,
       })
       .select()
       .single()
@@ -93,37 +67,6 @@ export async function POST(request: NextRequest) {
         { ok: false, error: settlementError.message },
         { status: 500 }
       )
-    }
-
-    // 更新帳戶餘額
-    const accountId = draft.account_id || null
-    const paymentMethod = draft.method || 'cash'
-
-    const accountUpdate = await updateAccountBalance({
-      supabase: supabaseServer,
-      accountId,
-      paymentMethod,
-      amount: draft.amount,
-      direction: 'decrease', // 付款 = 現金流出
-      transactionType: 'purchase_payment', // 付款給供應商
-      referenceId: settlement.id,
-      note: draft.note
-    })
-
-    if (!accountUpdate.success && !accountUpdate.warning) {
-      // 更新失敗，回滾 settlement
-      await (supabaseServer.from('settlements') as any).delete().eq('id', settlement.id)
-      return NextResponse.json(
-        { ok: false, error: `更新帳戶失敗: ${accountUpdate.error}` },
-        { status: 500 }
-      )
-    }
-
-    // 儲存 account_id 到 settlement（如果是自動解析的）
-    if (accountUpdate.accountId && !draft.account_id) {
-      await (supabaseServer.from('settlements') as any)
-        .update({ account_id: accountUpdate.accountId })
-        .eq('id', settlement.id)
     }
 
     // Create allocations
@@ -138,41 +81,46 @@ export async function POST(request: NextRequest) {
       )
 
     if (allocationsError) {
-      // Rollback settlement
-      await (supabaseServer.from('settlements') as any).delete().eq('id', settlement.id)
+      await deleteSettlement(supabaseServer, settlement.id)
       return NextResponse.json(
         { ok: false, error: allocationsError.message },
         { status: 500 }
       )
     }
 
-    // ===== 手動更新 AP 記錄的 received_paid 和 status =====
-    // （資料庫沒有 trigger 自動處理，需要在應用層更新）
+    // 沖銷 AP：每筆都檢查錯誤，失敗整張付款單撤回。
+    // 以前這裡不檢查錯誤、而且先扣帳戶才沖 AP —— 2026-09-12 七龍珠GT 應付沒消，
+    // 使用者以為沒付成功連付三次，三個帳戶各被扣 13000。
+    const allocationResult = await applyAllocations(supabaseServer, draft.allocations, 'AP')
+    if (!allocationResult.ok) {
+      await deleteSettlement(supabaseServer, settlement.id)
+      return NextResponse.json({ ok: false, error: allocationResult.error }, { status: 400 })
+    }
+
+    // 帳戶扣款放最後，失敗就把 AP 還原、付款單刪掉
+    const accountUpdate = await updateAccountBalance({
+      supabase: supabaseServer,
+      accountId,
+      paymentMethod: draft.method || 'cash',
+      amount: draft.amount,
+      direction: 'decrease', // 付款 = 現金流出
+      transactionType: 'purchase_payment', // 付款給供應商
+      referenceId: settlement.id,
+      note: draft.note
+    })
+
+    if (!accountUpdate.success || !accountUpdate.accountId) {
+      await revertAllocations(supabaseServer, allocationResult.applied)
+      await deleteSettlement(supabaseServer, settlement.id)
+      return NextResponse.json(
+        { ok: false, error: `帳戶扣款失敗: ${accountUpdate.error || accountUpdate.warning || '未知錯誤'}` },
+        { status: 500 }
+      )
+    }
+
     const purchaseIdsToCheck = new Set<string>()
-
-    for (const allocation of draft.allocations) {
-      const { data: ap } = await (supabaseServer
-        .from('partner_accounts') as any)
-        .select('id, amount, received_paid, ref_type, ref_id')
-        .eq('id', allocation.partner_account_id)
-        .single()
-
-      if (!ap) continue
-
-      const newReceivedPaid = (ap.received_paid || 0) + allocation.amount
-      const newStatus = newReceivedPaid >= ap.amount ? 'paid' : newReceivedPaid > 0 ? 'partial' : 'unpaid'
-
-      await (supabaseServer
-        .from('partner_accounts') as any)
-        .update({
-          received_paid: newReceivedPaid,
-          status: newStatus,
-        })
-        .eq('id', allocation.partner_account_id)
-
-      if (ap.ref_type === 'purchase') {
-        purchaseIdsToCheck.add(ap.ref_id)
-      }
+    for (const a of allocationResult.applied) {
+      if (a.ref_type === 'purchase' && a.ref_id) purchaseIdsToCheck.add(a.ref_id)
     }
 
     // ===== 檢查進貨單是否已全部付清，更新 is_paid =====

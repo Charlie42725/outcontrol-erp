@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseServer } from '@/lib/supabase/server'
 import { requireRole } from '@/lib/auth'
 import { updateAccountBalance } from '@/lib/account-service'
-import { getTaiwanTime, getTaiwanDateString } from '@/lib/timezone'
+import { applyAllocations, deleteSettlement, revertAllocations } from '@/lib/settlement-service'
+import { getTaiwanDateString } from '@/lib/timezone'
 
 // GET /api/ichiban-kuji/official-purchases
 export async function GET(request: NextRequest) {
@@ -161,25 +162,27 @@ export async function POST(request: NextRequest) {
       })
 
     if (allocError) {
+      await deleteSettlement(supabaseServer, settlement.id)
       return NextResponse.json(
         { ok: false, error: `建立分配紀錄失敗: ${allocError.message}` },
         { status: 500 }
       )
     }
 
-    // 3. 更新 AP 狀態
-    const newReceivedPaid = (ap.received_paid || 0) + payAmount
-    const newStatus = newReceivedPaid >= ap.amount ? 'paid' : 'partial'
+    // 3. 更新 AP 狀態（檢查錯誤，失敗就撤回付款單）
+    const allocationResult = await applyAllocations(
+      supabaseServer,
+      [{ partner_account_id: ap.id, amount: payAmount }],
+      'AP'
+    )
+    if (!allocationResult.ok) {
+      await deleteSettlement(supabaseServer, settlement.id)
+      return NextResponse.json({ ok: false, error: allocationResult.error }, { status: 400 })
+    }
 
-    await (supabaseServer
-      .from('partner_accounts') as any)
-      .update({
-        received_paid: newReceivedPaid,
-        status: newStatus,
-      })
-      .eq('id', ap.id)
+    const newStatus = (ap.received_paid || 0) + payAmount >= ap.amount ? 'paid' : 'partial'
 
-    // 4. 更新帳戶餘額 + 寫入交易明細
+    // 4. 更新帳戶餘額 + 寫入交易明細（最後一步，失敗就還原 AP）
     const accountResult = await updateAccountBalance({
       supabase: supabaseServer,
       accountId: account_id,
@@ -191,9 +194,11 @@ export async function POST(request: NextRequest) {
       note: note || `官方賞付款 - ${kuji.name}`,
     })
 
-    if (!accountResult.success && accountResult.error) {
+    if (!accountResult.success || !accountResult.accountId) {
+      await revertAllocations(supabaseServer, allocationResult.applied)
+      await deleteSettlement(supabaseServer, settlement.id)
       return NextResponse.json(
-        { ok: false, error: `帳戶更新失敗: ${accountResult.error}` },
+        { ok: false, error: `帳戶更新失敗: ${accountResult.error || accountResult.warning || '未知錯誤'}` },
         { status: 500 }
       )
     }
@@ -204,7 +209,6 @@ export async function POST(request: NextRequest) {
         settlement_id: settlement.id,
         paid_amount: payAmount,
         ap_status: newStatus,
-        account_warning: accountResult.warning,
       }
     })
   } catch (error) {

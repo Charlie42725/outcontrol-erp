@@ -428,12 +428,22 @@ export default function ARPageV2() {
         }
       }).filter(a => a.amount > 0)
 
+      // 直接帶帳戶 ID，後端不必再用付款代碼反查（反查失敗會變成應收沖了、帳戶沒入帳）
+      const receiptAccount = receiptMethod === 'store_credit'
+        ? undefined
+        : paymentAccounts.find(acc => acc.payment_method_code === receiptMethod)
+      if (receiptMethod !== 'store_credit' && !receiptAccount) {
+        setError('找不到選擇的收款帳戶，請重新選擇')
+        return
+      }
+
       const res = await fetch('/api/receipts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           partner_code: currentCustomer,
           method: receiptMethod,
+          account_id: receiptAccount?.id,
           amount,
           allocations
         })
