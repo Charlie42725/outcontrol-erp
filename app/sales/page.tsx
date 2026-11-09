@@ -96,6 +96,7 @@ type Sale = {
   sale_date: string
   source: string
   payment_method: string
+  payments?: { method: string; amount: number }[] | null // 多元付款分帳；單一付款為 null
   is_paid: boolean
   note: string | null
   subtotal?: number // 原始銷售額 (Gross Sales)
@@ -1450,7 +1451,18 @@ export default function SalesPage() {
                               {sale.item_count || 0} 項 / {sale.total_quantity || 0} 件
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-900 dark:text-gray-100">
-                              {formatPaymentMethod(sale.payment_method)}
+                              {sale.payments && sale.payments.length > 1 ? (
+                                <div className="space-y-0.5">
+                                  {sale.payments.map((payment, index) => (
+                                    <div key={index} className="whitespace-nowrap">
+                                      {formatPaymentMethod(payment.method)}
+                                      <span className="ml-1 text-gray-500 dark:text-gray-400">{formatCurrency(payment.amount)}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                formatPaymentMethod(sale.payment_method)
+                              )}
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-900 dark:text-gray-100">{formatDateTime(sale.created_at)}</td>
                             <td className="px-6 py-4 text-center text-sm">
