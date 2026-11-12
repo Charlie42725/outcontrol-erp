@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import dynamic from 'next/dynamic'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatPaymentMethod } from '@/lib/utils'
 import { SWR_KEYS } from '@/lib/swr/keys'
 import type { Product, SaleItem, PaymentMethod } from '@/types'
 
@@ -2872,12 +2872,31 @@ export default function POSPage() {
                             {formatCurrency(closingStats.paid_card || 0)}
                           </span>
                         </div>
-                        <div className="flex justify-between items-center bg-emerald-50 dark:bg-emerald-900/20 rounded px-4 py-2 border border-emerald-200 dark:border-emerald-700">
-                          <span className="text-emerald-700 dark:text-emerald-300">轉帳</span>
-                          <span className="font-semibold text-emerald-900 dark:text-emerald-100">
-                            {formatCurrency(closingStats.paid_transfer || 0)}
-                          </span>
-                        </div>
+                        {(() => {
+                          const byMethod: Record<string, number> = closingStats.paid_transfer_by_method || {}
+                          const entries = Object.entries(byMethod).filter(([, amt]) => amt !== 0)
+                          if (entries.length === 0) {
+                            return (
+                              <div className="flex justify-between items-center bg-emerald-50 dark:bg-emerald-900/20 rounded px-4 py-2 border border-emerald-200 dark:border-emerald-700">
+                                <span className="text-emerald-700 dark:text-emerald-300">轉帳</span>
+                                <span className="font-semibold text-emerald-900 dark:text-emerald-100">
+                                  {formatCurrency(closingStats.paid_transfer || 0)}
+                                </span>
+                              </div>
+                            )
+                          }
+                          return entries.map(([method, amt]) => {
+                            const acc = rawPaymentAccounts.find(a => a.payment_method_code === method)
+                            return (
+                              <div key={method} className="flex justify-between items-center bg-emerald-50 dark:bg-emerald-900/20 rounded px-4 py-2 border border-emerald-200 dark:border-emerald-700">
+                                <span className="text-emerald-700 dark:text-emerald-300">{acc?.account_name || formatPaymentMethod(method)}</span>
+                                <span className="font-semibold text-emerald-900 dark:text-emerald-100">
+                                  {formatCurrency(amt)}
+                                </span>
+                              </div>
+                            )
+                          })
+                        })()}
                         <div className="flex justify-between items-center bg-emerald-50 dark:bg-emerald-900/20 rounded px-4 py-2 border border-emerald-200 dark:border-emerald-700">
                           <span className="text-emerald-700 dark:text-emerald-300">貨到付款</span>
                           <span className="font-semibold text-emerald-900 dark:text-emerald-100">

@@ -151,6 +151,8 @@ export async function GET(request: NextRequest) {
       unpaid_transfer: 0,
       unpaid_cod: 0,
       sales_by_account: {} as { [key: string]: number },
+      // 已收款轉帳依付款方式拆開（國泰LINE、街口…），key 是 payment_method code
+      paid_transfer_by_method: {} as { [method: string]: number },
     }
 
     const accountMap = await fetchAccountMap()
@@ -167,6 +169,12 @@ export async function GET(request: NextRequest) {
         stats.paid_sales += sale.total
 
         parts.forEach(p => addToBucket(stats, 'paid_', p.method, p.amount))
+        parts.forEach(p => {
+          if (p.method?.startsWith('transfer_')) {
+            stats.paid_transfer_by_method[p.method] =
+              (stats.paid_transfer_by_method[p.method] || 0) + p.amount
+          }
+        })
 
         parts.forEach(p => {
           const accId = accountMap[p.method] || sale.account_id
