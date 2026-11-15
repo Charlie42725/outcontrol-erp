@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { supabaseServer } from '@/lib/supabase/server'
 
 // Helper function to calculate days since a date
@@ -18,17 +18,62 @@ function daysUntil(dateString: string): number {
 }
 
 // GET /api/finance/dashboard - 獲取財務總覽數據
-export async function GET(request: NextRequest) {
+export async function GET() {
+  const startedAt = performance.now()
   try {
     const today = new Date().toISOString().split('T')[0]
+    const sevenDaysAgo = new Date()
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6)
+    const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0]
 
-    // 1. 獲取所有帳戶及其餘額
-    const { data: accounts, error: accountsError } = await (supabaseServer
-      .from('accounts') as any)
-      .select('*')
-      .eq('is_active', true)
-      .order('account_type', { ascending: true })
-      .order('account_name', { ascending: true })
+    // These reads are independent. Run them together instead of paying for
+    // eight consecutive round trips between the function and Supabase.
+    const [
+      { data: accounts, error: accountsError },
+      { data: todayExpenses, error: expensesError },
+      { data: todaySales, error: salesError },
+      { data: arAccounts },
+      { data: apAccounts },
+      { data: products },
+      { data: customersWithPoints },
+      { data: weekSales },
+    ] = await Promise.all([
+      (supabaseServer.from('accounts') as any)
+        .select('*')
+        .eq('is_active', true)
+        .order('account_type', { ascending: true })
+        .order('account_name', { ascending: true }),
+      (supabaseServer.from('expenses') as any)
+        .select('amount, account_id')
+        .eq('date', today),
+      (supabaseServer.from('sales') as any)
+        .select('total, payment_method, account_id, is_paid, payments')
+        .gte('sale_date', today)
+        .lte('sale_date', today + 'T23:59:59')
+        .eq('is_paid', true),
+      (supabaseServer.from('partner_accounts') as any)
+        .select('balance, due_date, partner_code')
+        .eq('partner_type', 'customer')
+        .eq('direction', 'AR')
+        .neq('status', 'paid'),
+      (supabaseServer.from('partner_accounts') as any)
+        .select('balance, due_date, partner_code, ref_id')
+        .eq('partner_type', 'vendor')
+        .eq('direction', 'AP')
+        .neq('status', 'paid'),
+      (supabaseServer.from('products') as any)
+        .select('stock, avg_cost, points_cost, cost')
+        .eq('is_active', true),
+      (supabaseServer.from('customers') as any)
+        .select('loyalty_points')
+        .gt('loyalty_points', 0),
+      (supabaseServer.from('sales') as any)
+        .select('total, subtotal, sale_date, sale_items(cost, quantity, price, store_credit_qty, store_credit_amount)')
+        .gte('sale_date', sevenDaysAgoStr)
+        .lte('sale_date', today + 'T23:59:59')
+        .in('status', ['confirmed', 'store_credit']),
+    ])
+    const databaseMs = performance.now() - startedAt
 
     if (accountsError) {
       return NextResponse.json(
@@ -36,12 +81,6 @@ export async function GET(request: NextRequest) {
         { status: 500 }
       )
     }
-
-    // 2. 計算今日支出
-    const { data: todayExpenses, error: expensesError } = await (supabaseServer
-      .from('expenses') as any)
-      .select('amount, account_id')
-      .eq('date', today)
 
     if (expensesError) {
       return NextResponse.json(
@@ -56,13 +95,6 @@ export async function GET(request: NextRequest) {
     ) || 0
 
     // 3. 計算今日銷售收入
-    const { data: todaySales, error: salesError } = await (supabaseServer
-      .from('sales') as any)
-      .select('total, payment_method, account_id, is_paid, payments')
-      .gte('sale_date', today)
-      .lte('sale_date', today + 'T23:59:59')
-      .eq('is_paid', true)
-
     const todaySalesTotal = salesError ? 0 : (todaySales?.reduce(
       (sum: number, sale: any) => sum + sale.total,
       0
@@ -113,13 +145,6 @@ export async function GET(request: NextRequest) {
     }, {}) || {}
 
     // ========== 新增：AR 帳齡分析 ==========
-    const { data: arAccounts } = await supabaseServer
-      .from('partner_accounts')
-      .select('balance, due_date, partner_code')
-      .eq('partner_type', 'customer')
-      .eq('direction', 'AR')
-      .neq('status', 'paid')
-
     const arAging = {
       current: 0,      // 0-30 天
       days31_60: 0,    // 31-60 天
@@ -160,13 +185,6 @@ export async function GET(request: NextRequest) {
     arOverdueList.sort((a, b) => b.days_overdue - a.days_overdue)
 
     // ========== 新增：AP 到期提醒 ==========
-    const { data: apAccounts } = await supabaseServer
-      .from('partner_accounts')
-      .select('balance, due_date, partner_code, ref_id')
-      .eq('partner_type', 'vendor')
-      .eq('direction', 'AP')
-      .neq('status', 'paid')
-
     const apAging = {
       current: 0,
       days31_60: 0,
@@ -218,11 +236,6 @@ export async function GET(request: NextRequest) {
     apOverdueList.sort((a, b) => b.days_overdue - a.days_overdue)
 
     // ========== 新增：庫存總金額 ==========
-    const { data: products } = await supabaseServer
-      .from('products')
-      .select('stock, avg_cost, points_cost, cost')
-      .eq('is_active', true)
-
     const inventoryValue = (products as any[])?.reduce(
       (sum, p) => sum + (p.stock * (p.avg_cost || 0)),
       0
@@ -256,11 +269,6 @@ export async function GET(request: NextRequest) {
       return total
     }
 
-    const { data: customersWithPoints } = await supabaseServer
-      .from('customers')
-      .select('loyalty_points')
-      .gt('loyalty_points', 0)
-
     const totalUnredeemedPoints = (customersWithPoints as any[])?.reduce(
       (sum: number, c: any) => sum + (c.loyalty_points || 0), 0
     ) || 0
@@ -275,17 +283,6 @@ export async function GET(request: NextRequest) {
       : 0
 
     // ========== 新增：近7天毛利率趨勢（優化：單次查詢）==========
-    const sevenDaysAgo = new Date()
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6)
-    const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0]
-
-    const { data: weekSales } = await (supabaseServer
-      .from('sales') as any)
-      .select('total, subtotal, sale_date, sale_items(cost, quantity, price, store_credit_qty, store_credit_amount)')
-      .gte('sale_date', sevenDaysAgoStr)
-      .lte('sale_date', today + 'T23:59:59')
-      .in('status', ['confirmed', 'store_credit'])
-
     // 在 JavaScript 中分組計算每日毛利率
     const dailyStats: Record<string, { revenue: number; cost: number }> = {}
 
@@ -359,6 +356,10 @@ export async function GET(request: NextRequest) {
           customerCount: (customersWithPoints as any[])?.length || 0,
         },
         profitTrend,
+      },
+    }, {
+      headers: {
+        'Server-Timing': `db;dur=${databaseMs.toFixed(1)}, total;dur=${(performance.now() - startedAt).toFixed(1)}`,
       },
     })
   } catch (error) {

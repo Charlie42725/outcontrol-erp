@@ -7,11 +7,14 @@ import { getCurrentUser } from '@/lib/auth'
 
 // GET /api/products - Search products
 export async function GET(request: NextRequest) {
+  const startedAt = performance.now()
   try {
     const searchParams = request.nextUrl.searchParams
     const keyword = searchParams.get('keyword') || ''
     const active = searchParams.get('active')
     const all = searchParams.get('all') === 'true' // New parameter to get all products
+    // POS only needs the catalog; shipment totals are used by the inventory list.
+    const includePending = searchParams.get('include_pending') !== 'false'
     const page = parseInt(searchParams.get('page') || '1')
     const pageSize = Math.min(parseInt(searchParams.get('pageSize') || '20'), 1000)
     const sortBy = searchParams.get('sortBy') || 'updated_at'
@@ -45,6 +48,7 @@ export async function GET(request: NextRequest) {
     }
 
     const { data, error, count } = await query
+    const catalogMs = performance.now() - startedAt
 
     if (error) {
       return NextResponse.json(
@@ -54,12 +58,14 @@ export async function GET(request: NextRequest) {
     }
 
     // 查詢待出貨數量：只查詢當前頁面商品的待出貨
-    let pendingMap: Record<string, number> = {}
+    const pendingMap: Record<string, number> = {}
     const productIds = (data || []).map((p: any) => p.id)
+    const pendingStartedAt = performance.now()
 
-    if (productIds.length > 0) {
-      // 直接查詢這些商品在已確認銷售中的 sale_items
-      const { data: saleItems } = await (supabaseServer
+    if (includePending && productIds.length > 0) {
+      // Load confirmed shipments through the relation. Sending every sale item
+      // ID in a second request can exceed the gateway's URL length limit.
+      const { data: saleItems, error: pendingError } = await (supabaseServer
         .from('sale_items') as any)
         .select(`
           id,
@@ -68,37 +74,28 @@ export async function GET(request: NextRequest) {
           store_credit_qty,
           sales!inner (
             status
-          )
-        `)
-        .in('product_id', productIds)
-        .eq('sales.status', 'confirmed')
-
-      if (saleItems && saleItems.length > 0) {
-        const saleItemIds = saleItems.map((si: any) => si.id)
-
-        // 查詢已確認出貨數量
-        const { data: deliveryItems } = await (supabaseServer
-          .from('delivery_items') as any)
-          .select(`
-            sale_item_id,
+          ),
+          delivery_items (
             quantity,
             deliveries!inner (
               status
             )
-          `)
-          .in('sale_item_id', saleItemIds)
-          .eq('deliveries.status', 'confirmed')
+          )
+        `)
+        .in('product_id', productIds)
+        .eq('sales.status', 'confirmed')
+        .eq('delivery_items.deliveries.status', 'confirmed')
 
-        const deliveredMap: Record<string, number> = {}
-        if (deliveryItems) {
-          for (const di of deliveryItems as any[]) {
-            deliveredMap[di.sale_item_id] = (deliveredMap[di.sale_item_id] || 0) + Number(di.quantity)
-          }
-        }
+      if (pendingError) {
+        return NextResponse.json({ ok: false, error: pendingError.message }, { status: 500 })
+      }
 
+      if (saleItems && saleItems.length > 0) {
         // 計算每個商品的待出貨數量
         for (const si of saleItems as any[]) {
-          const deliveredQty = deliveredMap[si.id] || 0
+          const deliveredQty = (si.delivery_items || []).reduce(
+            (sum: number, item: { quantity: number }) => sum + Number(item.quantity), 0
+          )
           const storeCreditQty = si.store_credit_qty || 0
           const pendingQty = si.quantity - deliveredQty - storeCreditQty
           if (pendingQty > 0) {
@@ -109,10 +106,10 @@ export async function GET(request: NextRequest) {
     }
 
     // 合併待出貨數量到商品資料
-    const enrichedData = (data || []).map((product: any) => ({
+    const enrichedData = includePending ? (data || []).map((product: any) => ({
       ...product,
       pending_delivery: pendingMap[product.id] || 0,
-    }))
+    })) : (data || [])
 
     return NextResponse.json({
       ok: true,
@@ -123,6 +120,10 @@ export async function GET(request: NextRequest) {
         total: count || 0,
         totalPages: Math.ceil((count || 0) / pageSize)
       }
+    }, {
+      headers: {
+        'Server-Timing': `catalog;dur=${catalogMs.toFixed(1)}, pending;dur=${(performance.now() - pendingStartedAt).toFixed(1)}, total;dur=${(performance.now() - startedAt).toFixed(1)}`,
+      },
     })
   } catch (error) {
     return NextResponse.json(

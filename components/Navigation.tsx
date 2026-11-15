@@ -1,9 +1,11 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
+import useSWR from 'swr'
+import { SWR_KEYS } from '@/lib/swr/keys'
 import ThemeToggle from './ThemeToggle'
 
 type UserRole = 'admin' | 'staff'
@@ -59,25 +61,12 @@ const navItems: NavItem[] = [
 
 export default function Navigation() {
   const pathname = usePathname()
-  const router = useRouter()
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [openSubmenu, setOpenSubmenu] = useState<string | null>(null)
-  const [user, setUser] = useState<{ username: string; role: UserRole } | null>(null)
+  const { data: user } = useSWR<{ username: string; role: UserRole }>(
+    pathname === '/login' ? null : SWR_KEYS.AUTH_ME
+  )
   const [loggingOut, setLoggingOut] = useState(false)
-
-  useEffect(() => {
-    // Fetch current user
-    fetch('/api/auth/me')
-      .then(res => res.json())
-      .then(data => {
-        if (data.ok) {
-          setUser(data.data)
-        }
-      })
-      .catch(() => {
-        // Ignore error
-      })
-  }, [])
 
   const handleLogout = async () => {
     if (!confirm('確定要登出嗎？')) return
@@ -87,7 +76,7 @@ export default function Navigation() {
       await fetch('/api/auth/logout', { method: 'POST' })
       // 使用 window.location.href 強制完整刷新，清除所有前端狀態
       window.location.href = '/login'
-    } catch (err) {
+    } catch {
       alert('登出失敗')
       setLoggingOut(false)
     }

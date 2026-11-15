@@ -744,11 +744,11 @@ export default function MobilePOS({
             </div>
 
             {/* 相機掃描 Modal */}
-            <CameraScanner
+            {showCameraScanner && <CameraScanner
                 isOpen={showCameraScanner}
                 onClose={() => setShowCameraScanner(false)}
                 onScan={handleCameraScan}
-            />
+            />}
 
             {/* 客戶選擇 Modal */}
             {showCustomerPicker && (

@@ -3,13 +3,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import useSWR from 'swr'
 import { SWR_KEYS } from '@/lib/swr/keys'
 import { paginatedFetcher } from '@/lib/swr/fetcher'
 import { formatCurrency } from '@/lib/utils'
 import type { Product } from '@/types'
-import ProductImportModal from '@/components/ProductImportModal'
-import CameraScanner from '@/components/CameraScanner'
+
+const ProductImportModal = dynamic(() => import('@/components/ProductImportModal'), { ssr: false })
+const CameraScanner = dynamic(() => import('@/components/CameraScanner'), { ssr: false })
 
 type SortField = 'item_code' | 'name' | 'price' | 'avg_cost' | 'stock' | 'updated_at'
 type SortOrder = 'asc' | 'desc'
@@ -42,7 +44,7 @@ export default function ProductsPage() {
   productsParams.set('sortOrder', sortOrder)
   const productsUrl = `/api/products?${productsParams}`
 
-  const { data: productsResult, isLoading: loading, mutate } = useSWR<{ data: Product[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } }>(
+  const { data: productsResult, error, isLoading: loading, mutate } = useSWR<{ data: Product[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } }>(
     productsUrl,
     paginatedFetcher
   )
@@ -220,7 +222,14 @@ export default function ProductsPage() {
 
         {/* Products table */}
         <div className="rounded-lg bg-white dark:bg-gray-800 shadow overflow-x-auto">
-          {loading ? (
+          {error ? (
+            <div role="alert" className="p-8 text-center text-red-600 dark:text-red-400">
+              <p>商品資料載入失敗，請重新載入。</p>
+              <button onClick={() => mutate()} className="mt-3 rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">
+                重新載入
+              </button>
+            </div>
+          ) : loading ? (
             <div className="p-8 text-center text-gray-900 dark:text-gray-100">載入中...</div>
           ) : products.length === 0 ? (
             <div className="p-8 text-center text-gray-900 dark:text-gray-100">沒有商品</div>
@@ -503,21 +512,21 @@ export default function ProductsPage() {
       )}
 
       {/* Camera Scanner */}
-      <CameraScanner
+      {showScanner && <CameraScanner
         isOpen={showScanner}
         onClose={() => setShowScanner(false)}
         onScan={handleScan}
-      />
+      />}
 
       {/* Import Modal */}
-      <ProductImportModal
+      {showImportModal && <ProductImportModal
         isOpen={showImportModal}
         onClose={() => setShowImportModal(false)}
         onSuccess={() => {
           mutate()
           setPage(1)
         }}
-      />
+      />}
     </div>
   )
 }

@@ -52,7 +52,7 @@ export default function BarcodePrintPage() {
   const searchParams = useSearchParams()
   const printAreaRef = useRef<HTMLDivElement>(null)
 
-  const { data: products = [], isLoading: productsLoading } = useSWR<Product[]>('/api/products?all=true')
+  const { data: products = [], isLoading: productsLoading } = useSWR<Product[]>('/api/products?all=true&include_pending=false')
   const { data: ichibanKujis = [], isLoading: kujisLoading } = useSWR<IchibanKuji[]>('/api/ichiban-kuji?all=true')
   const loading = productsLoading || kujisLoading
 

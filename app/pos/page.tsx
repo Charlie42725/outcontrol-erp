@@ -82,7 +82,7 @@ const posProductsFetcher = async (url: string) => {
   let page = 1
   const pageSize = 1000
   while (true) {
-    const res = await fetch(`${url}&page=${page}&pageSize=${pageSize}`)
+    const res = await fetch(`${url}&include_pending=false&page=${page}&pageSize=${pageSize}`)
     const data = await res.json()
     if (!data.ok) break
     allProducts.push(...(data.data || []))
@@ -2911,11 +2911,11 @@ export default function POSPage() {
       )}
 
       {/* 相機掃描 Modal */}
-      <CameraScanner
+      {showCameraScanner && <CameraScanner
         isOpen={showCameraScanner}
         onClose={() => setShowCameraScanner(false)}
         onScan={handleCameraScan}
-      />
+      />}
 
       {/* 複選獎選項彈窗 */}
       {selectionDialog && (

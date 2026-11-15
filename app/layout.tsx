@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Navigation from "@/components/Navigation";
-import GlobalSplashScreen from "@/components/GlobalSplashScreen";
 import DisableNumberInputScroll from "@/components/DisableNumberInputScroll";
 import SWRProvider from "@/components/SWRProvider";
 
@@ -43,10 +42,8 @@ export default function RootLayout({
       >
         <DisableNumberInputScroll />
         <SWRProvider>
-          <GlobalSplashScreen showOnEveryVisit={true}>
-            <Navigation />
-            {children}
-          </GlobalSplashScreen>
+          <Navigation />
+          {children}
         </SWRProvider>
       </body>
     </html>
