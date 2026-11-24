@@ -196,7 +196,7 @@ export async function GET(request: NextRequest) {
       ...saleIdChunks.map(chunk =>
         supabaseServer
           .from('sales')
-          .select('id, sale_no, sale_date, payment_method')
+          .select('id, sale_no, sale_date, payment_method, note')
           .in('id', chunk)
       ),
       // 分批查詢完整 sale_items

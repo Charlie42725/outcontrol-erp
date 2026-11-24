@@ -49,6 +49,7 @@ type ARAccount = {
     sale_no: string
     sale_date: string
     payment_method: string
+    note: string | null
   } | null
 }
 
@@ -809,6 +810,11 @@ export default function ARPageV2() {
                                       {account.sale_items && account.sale_items.length > 0 && !account.sale_item && (
                                         <div className="text-xs text-gray-500">{account.sale_items.length} 項商品</div>
                                       )}
+                                      {account.sales?.note?.trim() && (
+                                        <div className="mt-1 text-xs text-blue-700 dark:text-blue-300 whitespace-pre-wrap break-words">
+                                          📝 {account.sales.note}
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
                                   <span className={`inline-flex items-center gap-1 text-xs font-medium rounded px-2 py-1 ${account.status === 'paid'
@@ -888,6 +894,11 @@ export default function ARPageV2() {
                                         </div>
                                       ) : (
                                         <span className="text-gray-400">-</span>
+                                      )}
+                                      {account.sales?.note?.trim() && (
+                                        <div className="mt-1 rounded bg-blue-50 dark:bg-blue-900/30 px-2 py-1 text-xs text-blue-800 dark:text-blue-200 whitespace-pre-wrap break-words">
+                                          📝 <span className="font-medium">備註：</span>{account.sales.note}
+                                        </div>
                                       )}
                                     </td>
                                     <td className="py-3 text-right text-sm align-top text-gray-900 dark:text-gray-100 pr-4">
