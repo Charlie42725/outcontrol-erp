@@ -455,10 +455,10 @@ export async function POST(
 
                 for (let i = 0; i < saleTransactions.length; i++) {
                     const tx = saleTransactions[i]
-                    // 最後一筆取餘額，避免浮點累積誤差
+                    // 台幣沒有小數：按比例分攤後取整數，最後一筆取餘額讓總和剛好等於退款額
                     const txRefund = i === saleTransactions.length - 1
                         ? remaining
-                        : Math.round(adjustmentAmount * (Number(tx.amount) / totalPaid) * 100) / 100
+                        : Math.round(adjustmentAmount * (Number(tx.amount) / totalPaid))
 
                     if (txRefund <= 0) continue
                     remaining -= txRefund
